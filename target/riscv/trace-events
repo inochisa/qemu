@@ -1,5 +1,13 @@
 # cpu_helper.c
 riscv_trap(uint64_t hartid, bool async, uint64_t cause, uint64_t epc, uint64_t tval, const char *desc) "hart:%"PRId64", async:%d, cause:%"PRId64", epc:0x%"PRIx64", tval:0x%"PRIx64", desc=%s"
+shdlt_gstage_d_candidate(uint64_t hart, uint64_t hgatp, uint64_t gpa, uint64_t pte_addr, uint64_t expected, uint64_t desired, uint64_t index) "hart=%"PRIu64" hgatp=0x%"PRIx64" gpa=0x%"PRIx64" pte_addr=0x%"PRIx64" expected=0x%"PRIx64" desired=0x%"PRIx64" index=%"PRIu64
+shdlt_log_physical_write(uint64_t hart, uint64_t hgatp, uint64_t gpa, uint64_t pte_addr, uint64_t log_addr, uint64_t index) "hart=%"PRIu64" hgatp=0x%"PRIx64" gpa=0x%"PRIx64" pte_addr=0x%"PRIx64" log_addr=0x%"PRIx64" index=%"PRIu64
+shdlt_gstage_d_cas_mismatch(uint64_t hart, uint64_t hgatp, uint64_t pte_addr, uint64_t expected, uint64_t desired, uint64_t observed) "hart=%"PRIu64" hgatp=0x%"PRIx64" pte_addr=0x%"PRIx64" expected=0x%"PRIx64" desired=0x%"PRIx64" observed=0x%"PRIx64
+shdlt_gstage_d_hw_commit(uint64_t hart, uint64_t hgatp, uint64_t pte_addr, uint64_t expected, uint64_t desired) "hart=%"PRIu64" hgatp=0x%"PRIx64" pte_addr=0x%"PRIx64" expected=0x%"PRIx64" desired=0x%"PRIx64
+shdlt_log_commit(uint64_t hart, uint64_t hgatp, uint64_t gpa, uint64_t pte_addr, uint64_t index) "hart=%"PRIu64" hgatp=0x%"PRIx64" gpa=0x%"PRIx64" pte_addr=0x%"PRIx64" index=%"PRIu64
+shdlt_buffer_full(uint64_t hart, uint64_t hgatp, uint64_t gpa, uint64_t pte_addr, uint64_t index) "hart=%"PRIu64" hgatp=0x%"PRIx64" gpa=0x%"PRIx64" pte_addr=0x%"PRIx64" index=%"PRIu64
+shdlt_log_write_error(uint64_t hart, uint64_t hgatp, uint64_t gpa, uint64_t pte_addr, uint64_t index, int result) "hart=%"PRIu64" hgatp=0x%"PRIx64" gpa=0x%"PRIx64" pte_addr=0x%"PRIx64" index=%"PRIu64" result=%d"
+shdlt_pte_update_error(uint64_t hart, uint64_t hgatp, uint64_t pte_addr, int result) "hart=%"PRIu64" hgatp=0x%"PRIx64" pte_addr=0x%"PRIx64" result=%d"
 
 # pmp.c
 pmpcfg_csr_read(uint64_t mhartid, uint32_t reg_index, uint64_t val) "hart %" PRIu64 ": read reg%" PRIu32", val: 0x%" PRIx64

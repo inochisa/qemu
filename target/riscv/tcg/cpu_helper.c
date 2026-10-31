@@ -1013,6 +1013,10 @@ static int write_dirty_log(CPURISCVState *env, hwaddr gpa, hwaddr gpte)
         qatomic_set((uint64_t *)log_pa, cpu_to_le64(gpa));
     }
 
+    trace_shdlt_log_physical_write(env->mhartid, env->hgatp, gpa, gpte,
+                                   log_addr, index);
+    riscv_shdlt_observe(env, SHDLT_OBS_LOG_PHYSICAL);
+
     return TRANSLATE_SUCCESS;
 }
 
@@ -1487,6 +1491,11 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         pmp_ret = get_physical_address_pmp(env, &pmp_prot, pte_addr,
                                            sxlen_bytes, MMU_DATA_STORE, PRV_S);
         if (pmp_ret != TRANSLATE_SUCCESS) {
+            if (two_stage && !first_stage) {
+                trace_shdlt_pte_update_error(env->mhartid, env->hgatp,
+                                              pte_addr, TRANSLATE_PMP_FAIL);
+                riscv_shdlt_observe(env, SHDLT_OBS_PTE_ERROR);
+            }
             return TRANSLATE_PMP_FAIL;
         }
 
@@ -1507,6 +1516,11 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
              * Misconfigured PTE in ROM (AD bits are not preset) or
              * PTE is in IO space and can't be updated atomically.
              */
+            if (two_stage && !first_stage) {
+                trace_shdlt_pte_update_error(env->mhartid, env->hgatp,
+                                              pte_addr, TRANSLATE_FAIL);
+                riscv_shdlt_observe(env, SHDLT_OBS_PTE_ERROR);
+            }
             return TRANSLATE_FAIL;
         }
 
@@ -1516,14 +1530,36 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         uint64_t old_pte;
         int ret = TRANSLATE_SUCCESS;
 
+        if (two_stage && !first_stage &&
+            (updated_pte & ~pte & PTE_D)) {
+            trace_shdlt_gstage_d_candidate(env->mhartid, env->hgatp,
+                                            addr & (TARGET_PAGE_MASK << ptshift),
+                                            pte_addr, pte, updated_pte,
+                                            get_field(env->hdltidx,
+                                                      HDLTIDX_INDEX));
+            riscv_shdlt_observe(env, SHDLT_OBS_D_CANDIDATE);
+        }
+
         if (record_dirty_log) {
-            if (check_dirty_log_update(env))
+            if (check_dirty_log_update(env)) {
+                trace_shdlt_buffer_full(env->mhartid, env->hgatp,
+                                         addr & (TARGET_PAGE_MASK << ptshift),
+                                         pte_addr,
+                                         get_field(env->hdltidx, HDLTIDX_INDEX));
+                riscv_shdlt_observe(env, SHDLT_OBS_BUFFER_FULL);
                 return TRANSLATE_DIRTY_LOG_FAIL;
+            }
 
             ret = write_dirty_log(env, addr & (TARGET_PAGE_MASK << ptshift), pte_addr);
         }
 
         if (ret != TRANSLATE_SUCCESS) {
+            trace_shdlt_log_write_error(env->mhartid, env->hgatp,
+                                         addr & (TARGET_PAGE_MASK << ptshift),
+                                         pte_addr,
+                                         get_field(env->hdltidx, HDLTIDX_INDEX),
+                                         ret);
+            riscv_shdlt_observe(env, SHDLT_OBS_LOG_ERROR);
             return ret;
         }
 
@@ -1539,12 +1575,28 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             old_pte = be ? be64_to_cpu(old_pte) : le64_to_cpu(old_pte);
         }
         if (old_pte != pte) {
+            if (two_stage && !first_stage && (updated_pte & ~pte & PTE_D)) {
+                trace_shdlt_gstage_d_cas_mismatch(env->mhartid, env->hgatp,
+                                                    pte_addr, pte, updated_pte,
+                                                    old_pte);
+                riscv_shdlt_observe(env, SHDLT_OBS_CAS_MISMATCH);
+            }
             goto restart;
+        }
+        if (two_stage && !first_stage && (updated_pte & ~pte & PTE_D)) {
+            trace_shdlt_gstage_d_hw_commit(env->mhartid, env->hgatp,
+                                            pte_addr, pte, updated_pte);
+            riscv_shdlt_observe(env, SHDLT_OBS_D_COMMIT);
         }
         pte = updated_pte;
 
         if (record_dirty_log) {
             update_dirty_log_index(env);
+            trace_shdlt_log_commit(env->mhartid, env->hgatp,
+                                    addr & (TARGET_PAGE_MASK << ptshift),
+                                    pte_addr,
+                                    get_field(env->hdltidx, HDLTIDX_INDEX) - 1);
+            riscv_shdlt_observe(env, SHDLT_OBS_LOG_COMMIT);
         }
     }
 

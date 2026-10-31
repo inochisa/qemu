@@ -564,6 +564,18 @@ typedef struct {
     uint16_t map, init;
 } RISCVSATPModes;
 
+typedef enum RISCVSHDLTObserveEvent {
+    SHDLT_OBS_D_CANDIDATE,
+    SHDLT_OBS_LOG_PHYSICAL,
+    SHDLT_OBS_CAS_MISMATCH,
+    SHDLT_OBS_D_COMMIT,
+    SHDLT_OBS_LOG_COMMIT,
+    SHDLT_OBS_BUFFER_FULL,
+    SHDLT_OBS_LOG_ERROR,
+    SHDLT_OBS_PTE_ERROR,
+    SHDLT_OBS_COUNT,
+} RISCVSHDLTObserveEvent;
+
 /*
  * RISCVCPU:
  * @env: #CPURISCVState
@@ -574,6 +586,9 @@ struct ArchCPU {
     CPUState parent_obj;
 
     CPURISCVState env;
+
+    bool shdlt_observe;
+    uint64_t shdlt_observe_count[SHDLT_OBS_COUNT];
 
     GDBFeature dyn_csr_feature;
     GDBFeature dyn_vreg_feature;
@@ -768,6 +783,16 @@ static inline RISCVMXL riscv_cpu_mxl(CPURISCVState *env)
 static inline const RISCVCPUConfig *riscv_cpu_cfg(CPURISCVState *env)
 {
     return &env_archcpu(env)->cfg;
+}
+
+static inline void riscv_shdlt_observe(CPURISCVState *env,
+                                       RISCVSHDLTObserveEvent event)
+{
+    RISCVCPU *cpu = env_archcpu(env);
+
+    if (qatomic_read(&cpu->shdlt_observe)) {
+        qatomic_inc(&cpu->shdlt_observe_count[event]);
+    }
 }
 
 #if !defined(CONFIG_USER_ONLY)

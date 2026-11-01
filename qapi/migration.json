@@ -1926,6 +1926,134 @@
                                  'returns': 'DirtyRateInfo' }
 
 ##
+# @DirtyLogSessionBackend:
+#
+# Expected guest dirty logging backend.  This does not change KVM's
+# algorithm.
+#
+# @wp: Guest uses software write protection.
+#
+# @shdlt: Guest uses SHDLT.
+#
+# Since: 11.2
+##
+{ 'enum': 'DirtyLogSessionBackend', 'data': [ 'wp', 'shdlt' ] }
+
+##
+# @DirtyLogSessionState:
+#
+# Experimental dirty-log collection state.
+#
+# @arming: Baseline collection is being established.
+#
+# @armed: Collection is active.
+#
+# @closed: Final snapshot was saved and logging released.
+#
+# @failed: A collection step failed; no complete result is available.
+#
+# @aborted: The controller ended collection without a complete result.
+#
+# Since: 11.2
+##
+{ 'enum': 'DirtyLogSessionState', 'data': [ 'arming', 'armed',
+                                          'closed', 'failed', 'aborted' ] }
+
+##
+# @DirtyLogSessionInfo:
+#
+# Bounded snapshot of a single experimental bitmap session.
+#
+# @id: Session ID.
+#
+# @state: Session state.
+#
+# @expected-backend: Expected guest backend, not KVM attestation.
+#
+# @gpa-start: First tracked GPA.
+#
+# @page-count: Number of 4 KiB pages.
+#
+# @armed-ns: Arm timestamp; zero if arming failed.
+#
+# @stopped-ns: Host realtime timestamp after final drain, if closed.
+#
+# @dirty-count: Number of dirty pages, if closed.
+#
+# @dirty-bitmap: Little-endian page bits as hex bytes, if closed.
+#
+# @error: Failure or abort reason, if no complete result is available.
+#
+# Since: 11.2
+##
+{ 'struct': 'DirtyLogSessionInfo',
+  'data': { 'id': 'uint64', 'state': 'DirtyLogSessionState',
+            'expected-backend': 'DirtyLogSessionBackend',
+            'gpa-start': 'uint64', 'page-count': 'uint64',
+            'armed-ns': 'uint64', '*stopped-ns': 'uint64',
+            '*dirty-count': 'uint64', '*dirty-bitmap': 'str',
+            '*error': 'str' } }
+
+##
+# @x-dirty-log-start:
+#
+# Start an experimental single-vCPU KVM bitmap collection.  The
+# guest must remain READY until the controller issues GO.
+# The VM may be running or paused; its runstate is preserved.
+# A fully released closed, failed, or aborted session may be replaced
+# by a new session with a new ID.  Validating the new request precedes
+# replacing the previous session's metadata.
+#
+# @expected-backend: Expected guest mechanism.
+#
+# @gpa-start: First tracked GPA.
+#
+# @page-count: Number of 4 KiB pages.
+#
+# Since: 11.2
+##
+{ 'command': 'x-dirty-log-start',
+  'data': { 'expected-backend': 'DirtyLogSessionBackend',
+            'gpa-start': 'uint64', 'page-count': 'uint64' },
+  'returns': 'DirtyLogSessionInfo' }
+
+##
+# @x-query-dirty-log-session:
+#
+# Query metadata only; no GET, clear, or drain is performed.
+#
+# Since: 11.2
+##
+{ 'command': 'x-query-dirty-log-session',
+  'returns': 'DirtyLogSessionInfo' }
+
+##
+# @x-dirty-log-stop:
+#
+# Finalize the selected session.  Repeating the same ID returns saved
+# data.  The VM may be running or paused; its runstate is preserved.
+#
+# @id: Session ID returned by start.
+#
+# Since: 11.2
+##
+{ 'command': 'x-dirty-log-stop', 'data': { 'id': 'uint64' },
+  'returns': 'DirtyLogSessionInfo' }
+
+##
+# @x-dirty-log-abort:
+#
+# Drain and release a session without publishing a successful bitmap.
+# The VM may be running or paused, as for @x-dirty-log-stop.
+#
+# @id: Session ID returned by start.
+#
+# Since: 11.2
+##
+{ 'command': 'x-dirty-log-abort', 'data': { 'id': 'uint64' },
+  'returns': 'DirtyLogSessionInfo' }
+
+##
 # @DirtyLimitInfo:
 #     Dirty page rate limit information of a virtual CPU.
 #

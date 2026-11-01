@@ -492,8 +492,13 @@ void qmp_cancel_vcpu_dirty_limit(bool has_cpu_index,
 void qmp_set_vcpu_dirty_limit(bool has_cpu_index,
                               int64_t cpu_index,
                               uint64_t dirty_rate,
-                              Error **errp)
+                             Error **errp)
 {
+    if (global_dirty_tracking & GLOBAL_DIRTY_SESSION) {
+        error_setg(errp, "dirty-log session is active");
+        return;
+    }
+
     if (!kvm_enabled() || !kvm_dirty_ring_enabled()) {
         error_setg(errp, "dirty page limit feature requires KVM with"
                    " accelerator property 'dirty-ring-size' set'");

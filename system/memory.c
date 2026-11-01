@@ -2814,6 +2814,14 @@ bool memory_global_dirty_log_start(unsigned int flags, Error **errp)
 
     assert(flags && !(flags & (~GLOBAL_DIRTY_MASK)));
 
+    if ((flags & GLOBAL_DIRTY_SESSION &&
+         global_dirty_tracking & ~GLOBAL_DIRTY_SESSION) ||
+        (flags & ~GLOBAL_DIRTY_SESSION &&
+         global_dirty_tracking & GLOBAL_DIRTY_SESSION)) {
+        error_setg(errp, "dirty-log session conflicts with another global user");
+        return false;
+    }
+
     if (vmstate_change) {
         /* If there is postponed stop(), operate on it first */
         postponed_stop_flags &= ~flags;
@@ -2857,6 +2865,14 @@ static void memory_global_dirty_log_do_stop(unsigned int flags)
         memory_region_transaction_commit();
         MEMORY_LISTENER_CALL_GLOBAL(log_global_stop, Reverse);
     }
+}
+
+void memory_global_dirty_log_stop_session(void)
+{
+    assert(bql_locked());
+    assert(global_dirty_tracking == GLOBAL_DIRTY_SESSION);
+    assert(!(postponed_stop_flags & GLOBAL_DIRTY_SESSION));
+    memory_global_dirty_log_do_stop(GLOBAL_DIRTY_SESSION);
 }
 
 /*

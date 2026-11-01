@@ -777,6 +777,11 @@ void qmp_calc_dirty_rate(int64_t calc_time,
     QemuThread thread;
     int ret;
 
+    if (global_dirty_tracking & GLOBAL_DIRTY_SESSION) {
+        error_setg(errp, "dirty-log session is active");
+        return;
+    }
+
     /*
      * If the dirty rate is already being measured, don't attempt to start.
      */

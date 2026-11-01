@@ -537,7 +537,7 @@ void kvm_resample_fd_notify(int gsi);
 
 bool kvm_dirty_ring_enabled(void);
 
-/* Check KVM_GET_DIRTY_LOG failures since the last explicit reset. */
+/* Check GET/CLEAR_DIRTY_LOG failures after a session's synchronous drain. */
 void kvm_dirty_log_error_reset(void);
 int kvm_dirty_log_error(void);
 

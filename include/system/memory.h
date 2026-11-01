@@ -70,7 +70,10 @@ static inline void fuzz_dma_read_cb(size_t addr,
 /* Dirty tracking enabled because dirty limit */
 #define GLOBAL_DIRTY_LIMIT      (1U << 2)
 
-#define GLOBAL_DIRTY_MASK  (0x7)
+/* Experimental QMP dirty-log collection owns the global listener alone. */
+#define GLOBAL_DIRTY_SESSION    (1U << 3)
+
+#define GLOBAL_DIRTY_MASK  (0xf)
 
 extern unsigned int global_dirty_tracking;
 
@@ -2367,6 +2370,9 @@ bool memory_global_dirty_log_start(unsigned int flags, Error **errp);
  * @flags: purpose of stopping dirty log, migration or dirty rate
  */
 void memory_global_dirty_log_stop(unsigned int flags);
+
+/* Stop the exclusive experimental session even if the VM is stopped. */
+void memory_global_dirty_log_stop_session(void);
 
 void mtree_info(bool flatview, bool dispatch_tree, bool owner, bool disabled);
 

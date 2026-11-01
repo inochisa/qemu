@@ -2023,6 +2023,10 @@ static void kvm_log_clear(MemoryListener *listener,
 
     r = kvm_physical_log_clear(kml, section);
     if (r < 0) {
+        if (global_dirty_tracking & GLOBAL_DIRTY_SESSION) {
+            qatomic_set(&dirty_log_ioctl_error, r);
+            return;
+        }
         error_report_once("%s: kvm log clear failed: mr=%s "
                           "offset=%"HWADDR_PRIx" size=%"PRIx64, __func__,
                           section->mr->name, section->offset_within_region,

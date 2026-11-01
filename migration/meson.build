@@ -19,6 +19,7 @@ system_ss.add(files(
   'cpr-exec.c',
   'cpu-throttle.c',
   'dirtyrate.c',
+  'dirty-session.c',
   'exec.c',
   'fd.c',
   'file.c',

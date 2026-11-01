@@ -21,6 +21,7 @@
 #include "exec.h"
 #include "file.h"
 #include "system/runstate.h"
+#include "system/memory.h"
 #include "system/system.h"
 #include "system/cpu-throttle.h"
 #include "ram.h"
@@ -1980,6 +1981,11 @@ bool migration_is_blocked(Error **errp)
 /* Returns true if continue to migrate, or false if error detected */
 static bool migrate_prepare(MigrationState *s, bool resume, Error **errp)
 {
+    if (global_dirty_tracking & GLOBAL_DIRTY_SESSION) {
+        error_setg(errp, "dirty-log session is active");
+        return false;
+    }
+
     if (resume) {
         if (s->state != MIGRATION_STATUS_POSTCOPY_PAUSED) {
             error_setg(errp, "Cannot resume if there is no "

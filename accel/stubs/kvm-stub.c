@@ -129,6 +129,15 @@ bool kvm_dirty_ring_enabled(void)
     return false;
 }
 
+void kvm_dirty_log_error_reset(void)
+{
+}
+
+int kvm_dirty_log_error(void)
+{
+    return 0;
+}
+
 uint32_t kvm_dirty_ring_size(void)
 {
     return 0;

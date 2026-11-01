@@ -537,6 +537,10 @@ void kvm_resample_fd_notify(int gsi);
 
 bool kvm_dirty_ring_enabled(void);
 
+/* Check KVM_GET_DIRTY_LOG failures since the last explicit reset. */
+void kvm_dirty_log_error_reset(void);
+int kvm_dirty_log_error(void);
+
 uint32_t kvm_dirty_ring_size(void);
 
 void kvm_mark_guest_state_protected(void);

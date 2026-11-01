@@ -930,6 +930,18 @@ static void kvm_slot_init_dirty_bitmap(KVMSlot *mem)
  * Sync dirty bitmap from kernel to KVMSlot.dirty_bmap, return true if
  * succeeded, false otherwise
  */
+static int dirty_log_ioctl_error;
+
+void kvm_dirty_log_error_reset(void)
+{
+    qatomic_set(&dirty_log_ioctl_error, 0);
+}
+
+int kvm_dirty_log_error(void)
+{
+    return qatomic_read(&dirty_log_ioctl_error);
+}
+
 static bool kvm_slot_get_dirty_log(KVMState *s, KVMSlot *slot)
 {
     struct kvm_dirty_log d = {};
@@ -944,6 +956,7 @@ static bool kvm_slot_get_dirty_log(KVMState *s, KVMSlot *slot)
         ret = 0;
     }
     if (ret) {
+        qatomic_set(&dirty_log_ioctl_error, ret);
         error_report_once("%s: KVM_GET_DIRTY_LOG failed with %d",
                           __func__, ret);
     }

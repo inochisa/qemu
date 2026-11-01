@@ -44,6 +44,13 @@ typedef struct DirtyPageRecord {
 } DirtyPageRecord;
 
 static int CalculatingState = DIRTY_RATE_STATUS_UNSTARTED;
+static int DirtyRatePending;
+
+bool dirtyrate_is_measuring(void)
+{
+    return qatomic_read(&DirtyRatePending) ||
+           qatomic_read(&CalculatingState) == DIRTY_RATE_STATUS_MEASURING;
+}
 static struct DirtyRateStat DirtyStat;
 static DirtyRateMeasureMode dirtyrate_mode =
                 DIRTY_RATE_MEASURE_MODE_PAGE_SAMPLING;
@@ -620,6 +627,8 @@ static void calculate_dirtyrate_dirty_bitmap(struct DirtyRateConfig config)
     bql_lock();
     if (!memory_global_dirty_log_start(GLOBAL_DIRTY_DIRTY_RATE, &local_err)) {
         error_report_err(local_err);
+        bql_unlock();
+        return;
     }
 
     /*
@@ -737,8 +746,11 @@ void *get_dirtyrate_thread(void *arg)
                               DIRTY_RATE_STATUS_MEASURING);
     if (ret == -1) {
         error_report("change dirtyrate state failed.");
+        qatomic_set(&DirtyRatePending, 0);
+        rcu_unregister_thread();
         return NULL;
     }
+    qatomic_set(&DirtyRatePending, 0);
 
     calculate_dirtyrate(config);
 
@@ -768,7 +780,7 @@ void qmp_calc_dirty_rate(int64_t calc_time,
     /*
      * If the dirty rate is already being measured, don't attempt to start.
      */
-    if (qatomic_read(&CalculatingState) == DIRTY_RATE_STATUS_MEASURING) {
+    if (dirtyrate_is_measuring()) {
         error_setg(errp, "the dirty rate is already being measured.");
         return;
     }
@@ -842,6 +854,7 @@ void qmp_calc_dirty_rate(int64_t calc_time,
 
     init_dirtyrate_stat(config);
 
+    qatomic_set(&DirtyRatePending, 1);
     qemu_thread_create(&thread, MIGRATION_THREAD_DIRTY_RATE,
                        get_dirtyrate_thread, (void *)&config,
                        QEMU_THREAD_DETACHED);

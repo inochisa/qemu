@@ -963,37 +963,44 @@ static bool kvm_slot_get_dirty_log(KVMState *s, KVMSlot *slot)
 }
 
 /* Should be with all slots_lock held for the address spaces. */
-static void kvm_dirty_ring_mark_page(KVMState *s, uint32_t as_id,
-                                     uint32_t slot_id, uint64_t offset)
+static uint64_t kvm_dirty_ring_mark_pages(KVMState *s, uint32_t as_id,
+                                          uint32_t slot_id, uint64_t offset,
+                                          uint32_t flags)
 {
+    unsigned int order = (flags & KVM_DIRTY_GFN_F_ORDER_MASK) >>
+                         KVM_DIRTY_GFN_F_ORDER_SHIFT;
+    uint64_t slot_pages, pages = 1ULL << order;
     KVMMemoryListener *kml;
     KVMSlot *mem;
 
     if (as_id >= s->nr_as) {
-        return;
+        return 0;
     }
 
     kml = s->as[as_id].ml;
     mem = &kml->slots[slot_id];
 
-    if (!mem->memory_size || offset >=
-        (mem->memory_size / qemu_real_host_page_size())) {
-        return;
+    slot_pages = mem->memory_size / qemu_real_host_page_size();
+    if (!mem->dirty_bmap || offset >= slot_pages ||
+        pages > slot_pages - offset) {
+        return 0;
     }
 
-    set_bit(offset, mem->dirty_bmap);
+    bitmap_set(mem->dirty_bmap, offset, pages);
+    return pages;
 }
 
-static bool dirty_gfn_is_dirtied(struct kvm_dirty_gfn *gfn)
+static bool dirty_gfn_is_dirtied(struct kvm_dirty_gfn *gfn, uint32_t *flags)
 {
     /*
      * Read the flags before the value.  Pairs with barrier in
      * KVM's kvm_dirty_ring_push() function.
      */
-    return qatomic_load_acquire(&gfn->flags) == KVM_DIRTY_GFN_F_DIRTY;
+    *flags = qatomic_load_acquire(&gfn->flags);
+    return (*flags & KVM_DIRTY_GFN_F_MASK) == KVM_DIRTY_GFN_F_DIRTY;
 }
 
-static void dirty_gfn_set_collected(struct kvm_dirty_gfn *gfn)
+static void dirty_gfn_set_collected(struct kvm_dirty_gfn *gfn, uint32_t flags)
 {
     /*
      * Use a store-release so that the CPU that executes KVM_RESET_DIRTY_RINGS
@@ -1011,18 +1018,17 @@ static void dirty_gfn_set_collected(struct kvm_dirty_gfn *gfn)
      *
      * The synchronization goes from CPU2 to CPU0 to CPU1.
      */
-    qatomic_store_release(&gfn->flags, KVM_DIRTY_GFN_F_RESET);
+    qatomic_store_release(&gfn->flags, KVM_DIRTY_GFN_F_RESET |
+                          (flags & KVM_DIRTY_GFN_F_ORDER_MASK));
 }
 
-/*
- * Should be with all slots_lock held for the address spaces.  It returns the
- * dirty page we've collected on this dirty ring.
- */
+/* Return the number of entries collected. Caller holds all KVM slot locks. */
 static uint32_t kvm_dirty_ring_reap_one(KVMState *s, CPUState *cpu)
 {
     struct kvm_dirty_gfn *dirty_gfns = cpu->kvm_dirty_gfns, *cur;
     uint32_t ring_size = s->kvm_dirty_ring_size;
-    uint32_t count = 0, fetch = cpu->kvm_fetch_index;
+    uint32_t fetch = cpu->kvm_fetch_index, entries;
+    uint64_t count = 0;
 
     /*
      * It's possible that we race with vcpu creation code where the vcpu is
@@ -1037,21 +1043,26 @@ static uint32_t kvm_dirty_ring_reap_one(KVMState *s, CPUState *cpu)
     trace_kvm_dirty_ring_reap_vcpu(cpu->cpu_index);
 
     while (true) {
+        uint32_t flags;
+        uint64_t pages;
+
         cur = &dirty_gfns[fetch % ring_size];
-        if (!dirty_gfn_is_dirtied(cur)) {
+        if (!dirty_gfn_is_dirtied(cur, &flags)) {
             break;
         }
-        kvm_dirty_ring_mark_page(s, cur->slot >> 16, cur->slot & 0xffff,
-                                 cur->offset);
-        dirty_gfn_set_collected(cur);
-        trace_kvm_dirty_ring_page(cpu->cpu_index, fetch, cur->offset);
+        pages = kvm_dirty_ring_mark_pages(s, cur->slot >> 16,
+                                          cur->slot & 0xffff, cur->offset,
+                                          flags);
+        dirty_gfn_set_collected(cur, flags);
+        trace_kvm_dirty_ring_page(cpu->cpu_index, fetch, cur->offset, pages);
         fetch++;
-        count++;
+        count += pages;
     }
+    entries = fetch - cpu->kvm_fetch_index;
     cpu->kvm_fetch_index = fetch;
     cpu->dirty_pages += count;
 
-    return count;
+    return entries;
 }
 
 /* Must be with slots_lock held */

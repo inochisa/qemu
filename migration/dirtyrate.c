@@ -41,6 +41,8 @@ uint64_t total_dirty_pages;
 typedef struct DirtyPageRecord {
     uint64_t start_pages;
     uint64_t end_pages;
+    uint64_t start_entries;
+    uint64_t end_entries;
 } DirtyPageRecord;
 
 static int CalculatingState = DIRTY_RATE_STATUS_UNSTARTED;
@@ -69,8 +71,10 @@ static inline void record_dirtypages(DirtyPageRecord *dirty_pages,
 {
     if (start) {
         dirty_pages[cpu->cpu_index].start_pages = cpu->dirty_pages;
+        dirty_pages[cpu->cpu_index].start_entries = cpu->dirty_log_entries;
     } else {
         dirty_pages[cpu->cpu_index].end_pages = cpu->dirty_pages;
+        dirty_pages[cpu->cpu_index].end_entries = cpu->dirty_log_entries;
     }
 }
 
@@ -180,12 +184,16 @@ retry:
     }
 
     for (i = 0; i < stat->nvcpu; i++) {
+        uint64_t entries = records[i].end_entries - records[i].start_entries;
+
         dirtyrate = do_calculate_dirtyrate(records[i], duration);
 
         stat->rates[i].id = i;
         stat->rates[i].dirty_rate = dirtyrate;
+        stat->rates[i].entry_rate = entries * 1000 / duration;
 
-        trace_dirtyrate_do_calculate_vcpu(i, dirtyrate);
+        trace_dirtyrate_do_calculate_vcpu(i, dirtyrate,
+                                          stat->rates[i].entry_rate);
     }
 
     g_free(records);
@@ -281,6 +289,7 @@ query_dirty_rate_info(TimeUnit calc_time_unit)
                 DirtyRateVcpu *rate = g_new0(DirtyRateVcpu, 1);
                 rate->id = DirtyStat.dirty_ring.rates[i].id;
                 rate->dirty_rate = DirtyStat.dirty_ring.rates[i].dirty_rate;
+                rate->entry_rate = DirtyStat.dirty_ring.rates[i].entry_rate;
                 QAPI_LIST_APPEND(tail, rate);
             }
             info->vcpu_dirty_rate = head;
@@ -880,8 +889,10 @@ void hmp_info_dirty_rate(MonitorHMP *hmp, const QDict *qdict)
             DirtyRateVcpuList *rate, *head = info->vcpu_dirty_rate;
             for (rate = head; rate != NULL; rate = rate->next) {
                 monitor_hmp_printf(hmp, "vcpu[%"PRIi64"], Dirty rate: %"PRIi64
-                                   " (MB/s)\n", rate->value->id,
-                                   rate->value->dirty_rate);
+                                   " (MB/s), Entry rate: %"PRIu64
+                                   " (entries/s)\n", rate->value->id,
+                                   rate->value->dirty_rate,
+                                   rate->value->entry_rate);
             }
         }
     } else {

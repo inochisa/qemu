@@ -447,6 +447,7 @@ static void kvm_create_vcpu_internal(CPUState *cpu, KVMState *s, int kvm_fd)
         cpu->vcpu_dirty = true;
     }
     cpu->dirty_pages = 0;
+    cpu->dirty_log_entries = 0;
     cpu->throttle_us_per_full = 0;
 
     return;
@@ -1061,6 +1062,7 @@ static uint32_t kvm_dirty_ring_reap_one(KVMState *s, CPUState *cpu)
     entries = fetch - cpu->kvm_fetch_index;
     cpu->kvm_fetch_index = fetch;
     cpu->dirty_pages += count;
+    cpu->dirty_log_entries += entries;
 
     return entries;
 }

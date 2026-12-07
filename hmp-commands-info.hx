@@ -840,7 +840,8 @@ ERST
 
 SRST
   ``info dirty_rate``
-    Display the vcpu dirty rate information.
+    Display dirty rate information, including the number of dirty ring
+    entries harvested per second for each vCPU in dirty-ring mode.
 ERST
 
     {

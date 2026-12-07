@@ -1737,12 +1737,15 @@
 #
 # @id: vcpu index.
 #
-# @dirty-rate: dirty rate.
+# @dirty-rate: Dirty memory rate in MiB per second.
+#
+# @entry-rate: Number of dirty ring entries harvested per second for
+#     this vCPU over the same measurement period.  (Since 11.2)
 #
 # Since: 6.2
 ##
 { 'struct': 'DirtyRateVcpu',
-  'data': { 'id': 'int', 'dirty-rate': 'int64' } }
+  'data': { 'id': 'int', 'dirty-rate': 'int64', 'entry-rate': 'uint64' } }
 
 ##
 # @DirtyRateStatus:

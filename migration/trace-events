@@ -377,7 +377,7 @@ calc_page_dirty_rate(const char *idstr, uint32_t new_hash, uint32_t old_hash) "r
 skip_sample_ramblock(const char *idstr, uint64_t ramblock_size) "ramblock name: %s, ramblock size: %" PRIu64
 find_page_matched(const char *idstr) "ramblock %s addr or size changed"
 dirtyrate_calculate(int64_t dirtyrate) "dirty rate: %" PRIi64 " MB/s"
-dirtyrate_do_calculate_vcpu(int idx, uint64_t rate) "vcpu[%d]: %"PRIu64 " MB/s"
+dirtyrate_do_calculate_vcpu(int idx, uint64_t rate, uint64_t entries) "vcpu[%d]: %"PRIu64 " MiB/s, %"PRIu64 " entries/s"
 
 # block.c
 migration_block_init_shared(const char *blk_device_name) "Start migration for %s with shared base image"

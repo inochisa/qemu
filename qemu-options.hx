@@ -249,6 +249,7 @@ DEF("accel", HAS_ARG, QEMU_OPTION_accel,
     "                split-wx=on|off (enable TCG split w^x mapping)\n"
     "                tb-size=n (TCG translation block cache size)\n"
     "                dirty-ring-size=n (KVM dirty ring GFN count, default 0)\n"
+    "                dirty-ring-max-entry-size=size (maximum bytes per dirty ring entry, default 0)\n"
     "                eager-split-size=n (KVM Eager Page Split chunk size, default 0, disabled. ARM only)\n"
     "                notify-vmexit=run|internal-error|disable,notify-window=n (enable notify VM exit and set notify window, x86 only)\n"
     "                thread=single|multi (enable multi-threaded TCG)\n"
@@ -306,8 +307,19 @@ SRST
         still less than the maximum value that the kernel supports).  4096
         could be a good initial value if you have no idea which is the best.
         Set this value to 0 to disable the feature.  By default, this feature
-        is disabled (dirty-ring-size=0).  When enabled, KVM will instead
-        record dirty pages in a bitmap.
+        is disabled (dirty-ring-size=0) and KVM records dirty pages in a bitmap.
+
+    ``dirty-ring-max-entry-size=size``
+        Limit the memory covered by one KVM dirty ring entry. Zero (the
+        default) selects one host base page. Other values must be powers of
+        two at least as large as the host base page. This option takes
+        effect only when the dirty ring is enabled. For example,
+        ``-accel kvm,dirty-ring-size=4096,dirty-ring-max-entry-size=2M``
+        allows each entry to cover up to 2 MiB. KVM can use smaller entries
+        according to the actual mapping and the host limit. When KVM
+        enables larger entries, QEMU skips the backup bitmap. Otherwise,
+        QEMU uses base-page entries and enables the backup bitmap if
+        supported.
 
     ``eager-split-size=n``
         KVM implements dirty page logging at the PAGE_SIZE granularity and

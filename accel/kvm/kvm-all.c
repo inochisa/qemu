@@ -1836,6 +1836,7 @@ static int kvm_dirty_ring_init(KVMState *s)
 
     s->kvm_dirty_ring_size = 0;
     s->kvm_dirty_ring_bytes = 0;
+    s->kvm_dirty_ring_with_bitmap = false;
 
     /* Bail if the dirty ring size isn't specified */
     if (!ring_size) {
@@ -1871,6 +1872,22 @@ static int kvm_dirty_ring_init(KVMState *s)
         return -EIO;
     }
 
+    if (s->kvm_dirty_ring_max_entry_order > 0) {
+        ret = kvm_vm_check_extension(s, KVM_CAP_DIRTY_RING_LOG_HUGEPAGE);
+        if (ret > 0) {
+            int order = MIN(s->kvm_dirty_ring_max_entry_order, ret);
+
+            ret = kvm_vm_enable_cap(s, KVM_CAP_DIRTY_RING_LOG_HUGEPAGE,
+                                    0, order);
+            if (ret < 0) {
+                error_report("Setting KVM dirty ring maximum order %d: %s",
+                             order, strerror(-ret));
+                return ret;
+            }
+            goto ring_enabled;
+        }
+    }
+
     /* Enable the backup bitmap if it is supported */
     ret = kvm_vm_check_extension(s, KVM_CAP_DIRTY_LOG_RING_WITH_BITMAP);
     if (ret > 0) {
@@ -1884,6 +1901,7 @@ static int kvm_dirty_ring_init(KVMState *s)
         s->kvm_dirty_ring_with_bitmap = true;
     }
 
+ring_enabled:
     s->kvm_dirty_ring_size = ring_size;
     s->kvm_dirty_ring_bytes = ring_bytes;
 
@@ -2853,7 +2871,10 @@ static int kvm_reset_vmfd(MachineState *ms)
     /* guest state is now unprotected again */
     kvm_state->guest_state_protected = false;
 
-    kvm_setup_dirty_ring(s);
+    ret = kvm_setup_dirty_ring(s);
+    if (ret < 0) {
+        return ret;
+    }
 
     /* rebind memory to new vm fd */
     ret = ram_block_rebind(&err);
@@ -4244,6 +4265,40 @@ static void kvm_set_dirty_ring_size(Object *obj, Visitor *v,
     s->kvm_dirty_ring_size = value;
 }
 
+static void kvm_get_dirty_ring_max_entry_size(Object *obj, Visitor *v,
+                                              const char *name, void *opaque,
+                                              Error **errp)
+{
+    int order = KVM_STATE(obj)->kvm_dirty_ring_max_entry_order;
+    uint64_t size = BIT_ULL(order) * qemu_real_host_page_size();
+
+    visit_type_size(v, name, &size, errp);
+}
+
+static void kvm_set_dirty_ring_max_entry_size(Object *obj, Visitor *v,
+                                              const char *name, void *opaque,
+                                              Error **errp)
+{
+    KVMState *s = KVM_STATE(obj);
+    uint64_t page_size = qemu_real_host_page_size();
+    uint64_t size;
+
+    if (s->fd != -1) {
+        error_setg(errp, "Cannot change dirty-ring-max-entry-size after "
+                   "KVM initialization");
+        return;
+    }
+    if (!visit_type_size(v, name, &size, errp)) {
+        return;
+    }
+    if (size && (!is_power_of_2(size) || size < page_size)) {
+        error_setg(errp, "dirty-ring-max-entry-size must be zero or a power "
+                   "of two at least as large as the host page size");
+        return;
+    }
+    s->kvm_dirty_ring_max_entry_order = size ? ctz64(size / page_size) : 0;
+}
+
 static char *kvm_get_device(Object *obj,
                             Error **errp G_GNUC_UNUSED)
 {
@@ -4289,6 +4344,7 @@ static void kvm_accel_instance_init(Object *obj)
     /* KVM dirty ring is by default off */
     s->kvm_dirty_ring_size = 0;
     s->kvm_dirty_ring_with_bitmap = false;
+    s->kvm_dirty_ring_max_entry_order = 0;
     s->kvm_eager_split_size = 0;
     s->notify_vmexit = NOTIFY_VMEXIT_OPTION_RUN;
     s->notify_window = 0;
@@ -4327,6 +4383,13 @@ static void kvm_accel_class_init(ObjectClass *oc, const void *data)
                               NULL, NULL);
     object_class_property_set_description(oc, "dirty-ring-size",
         "Size of KVM dirty page ring buffer (default: 0, i.e. use bitmap)");
+
+    object_class_property_add(oc, "dirty-ring-max-entry-size", "size",
+                              &size_type_info,
+                              kvm_get_dirty_ring_max_entry_size,
+                              kvm_set_dirty_ring_max_entry_size, NULL, NULL);
+    object_class_property_set_description(oc, "dirty-ring-max-entry-size",
+        "Maximum bytes per dirty ring entry (default: 0, one host page)");
 
     object_class_property_add_str(oc, "device", kvm_get_device, kvm_set_device);
     object_class_property_set_description(oc, "device",

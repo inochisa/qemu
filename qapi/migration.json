@@ -1889,6 +1889,12 @@
 #     'page-sampling'.  Others are 'dirty-bitmap' and 'dirty-ring'.
 #     (Since 6.1)
 #
+# @dirty-log-max-entry-size: Set the VM-wide dirty log entry size
+#     limit as in @MigrationParameters.  Only valid in 'dirty-ring'
+#     mode outside migration.  The limit persists after sampling.
+#     It does not change `query-migrate-parameters`.  Omit to keep the
+#     current limit.  (Since 11.2)
+#
 # Since: 5.2
 #
 # .. qmp-example::
@@ -1910,7 +1916,8 @@
 { 'command': 'calc-dirty-rate', 'data': {'calc-time': 'int64',
                                          '*calc-time-unit': 'TimeUnit',
                                          '*sample-pages': 'int',
-                                         '*mode': 'DirtyRateMeasureMode'} }
+                                         '*mode': 'DirtyRateMeasureMode',
+                                         '*dirty-log-max-entry-size': 'size'} }
 
 ##
 # @query-dirty-rate:

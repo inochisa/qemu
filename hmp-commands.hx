@@ -1780,8 +1780,9 @@ ERST
 
     {
         .name       = "calc_dirty_rate",
-        .args_type  = "dirty_ring:-r,dirty_bitmap:-b,second:l,sample_pages_per_GB:l?",
-        .params     = "[-r] [-b] second [sample_pages_per_GB]",
+        .args_type  = "dirty_ring:-r,dirty_bitmap:-b,dirty_log_max_entry_size:-ss,"
+                      "second:l,sample_pages_per_GB:l?",
+        .params     = "[-r] [-b] [-s size] second [sample_pages_per_GB]",
         .help       = "start a round of guest dirty rate measurement (using -r to"
                       "\n\t\t\t specify dirty ring as the method of calculation and"
                       "\n\t\t\t -b to specify dirty bitmap as method of calculation)",

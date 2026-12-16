@@ -13,6 +13,7 @@
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
 #include "qemu/host-utils.h"
+#include "qemu/option.h"
 #include "hw/core/cpu.h"
 #include "qapi/error.h"
 #include "system/ramblock.h"
@@ -30,6 +31,7 @@
 #include "system/runstate.h"
 #include "system/memory.h"
 #include "qemu/xxhash.h"
+#include "migration/misc.h"
 #include "migration.h"
 
 /*
@@ -796,6 +798,8 @@ void qmp_calc_dirty_rate(int64_t calc_time,
                          int64_t sample_pages,
                          bool has_mode,
                          DirtyRateMeasureMode mode,
+                         bool has_dirty_log_max_entry_size,
+                         uint64_t dirty_log_max_entry_size,
                          Error **errp)
 {
     static struct DirtyRateConfig config;
@@ -853,6 +857,33 @@ void qmp_calc_dirty_rate(int64_t calc_time,
         error_setg(errp, "mode %s is not enabled, use other method instead.",
                          DirtyRateMeasureMode_str(mode));
          return;
+    }
+
+    if (has_dirty_log_max_entry_size) {
+        /*
+         * Only kvm dirty ring supports huge-page log entries, dirty bitmap
+         * mode now only supports 4K log entries.
+         */
+        if (mode != DIRTY_RATE_MEASURE_MODE_DIRTY_RING) {
+            error_setg(errp, "dirty-log-max-entry-size requires "
+                       "dirty-ring mode");
+            return;
+        }
+
+        /*
+         * If migration is running, we reject to change the capture
+         * entry size to avoid breaking migration.
+         */
+        if (migration_is_running()) {
+            error_setg(errp, "Cannot set dirty-log-max-entry-size "
+                       "during migration");
+            return;
+        }
+
+        if (!dirty_log_check_max_entry_size(dirty_log_max_entry_size, errp) ||
+            !dirty_log_set_max_entry_size(dirty_log_max_entry_size, errp)) {
+            return;
+        }
     }
 
     /*
@@ -938,6 +969,8 @@ void hmp_calc_dirty_rate(MonitorHMP *hmp, const QDict *qdict)
     bool has_sample_pages = (sample_pages != -1);
     bool dirty_ring = qdict_get_try_bool(qdict, "dirty_ring", false);
     bool dirty_bitmap = qdict_get_try_bool(qdict, "dirty_bitmap", false);
+    const char *size = qdict_get_try_str(qdict, "dirty_log_max_entry_size");
+    uint64_t max_entry_size = 0;
     DirtyRateMeasureMode mode = DIRTY_RATE_MEASURE_MODE_PAGE_SAMPLING;
     Error *err = NULL;
 
@@ -958,10 +991,17 @@ void hmp_calc_dirty_rate(MonitorHMP *hmp, const QDict *qdict)
         mode = DIRTY_RATE_MEASURE_MODE_DIRTY_RING;
     }
 
+    if (size && !parse_option_size("dirty-log-max-entry-size", size,
+                                   &max_entry_size, &err)) {
+        hmp_handle_error(hmp, err);
+        return;
+    }
+
     qmp_calc_dirty_rate(sec, /* calc-time */
                         false, TIME_UNIT_SECOND, /* calc-time-unit */
                         has_sample_pages, sample_pages,
                         true, mode,
+                        size != NULL, max_entry_size,
                         &err);
     if (err) {
         hmp_handle_error(hmp, err);

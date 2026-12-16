@@ -815,6 +815,7 @@
            'block-bitmap-mapping',
            { 'name': 'x-vcpu-dirty-limit-period', 'features': ['unstable'] },
            'vcpu-dirty-limit',
+           'dirty-log-max-entry-size',
            'mode',
            'zero-page-detection',
            'direct-io',
@@ -980,6 +981,15 @@
 # @vcpu-dirty-limit: Dirtyrate limit (MB/s) during live migration.
 #     Defaults to 1.  (Since 8.1)
 #
+# @dirty-log-max-entry-size: Requested maximum bytes per dirty log
+#     entry.  Zero (default) selects one host page.  Other values
+#     must be powers of two at least as large as a host page.  QEMU
+#     caps the effective size at the KVM limit.  With a backup bitmap
+#     or no large entry support, entries cover one host page.
+#     Changes take effect immediately, even during migration.
+#     Starting migration does not reapply the requested value after
+#     `calc-dirty-rate`.  (Since 11.2)
+#
 # @mode: Migration mode.  See description in `MigMode`.  Default is
 #     'normal'.  (Since 8.2)
 #
@@ -1047,6 +1057,7 @@
             '*x-vcpu-dirty-limit-period': { 'type': 'uint64',
                                             'features': [ 'unstable' ] },
             '*vcpu-dirty-limit': 'uint64',
+            '*dirty-log-max-entry-size': 'size',
             '*mode': 'MigMode',
             '*zero-page-detection': 'ZeroPageDetection',
             '*direct-io': 'bool',

@@ -83,5 +83,7 @@ struct DirtyRateStat {
     };
 };
 
+bool dirty_log_check_max_entry_size(uint64_t size, Error **errp);
+bool dirty_log_set_max_entry_size(uint64_t size, Error **dst_errp);
 void *get_dirtyrate_thread(void *arg);
 #endif

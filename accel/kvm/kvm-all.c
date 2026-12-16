@@ -1836,6 +1836,8 @@ static int kvm_dirty_ring_init(KVMState *s)
 
     s->kvm_dirty_ring_size = 0;
     s->kvm_dirty_ring_bytes = 0;
+    s->kvm_dirty_log_max_order = 0;
+    s->kvm_dirty_ring_with_bitmap = false;
 
     /* Bail if the dirty ring size isn't specified */
     if (!ring_size) {
@@ -1882,6 +1884,9 @@ static int kvm_dirty_ring_init(KVMState *s)
         }
 
         s->kvm_dirty_ring_with_bitmap = true;
+    } else {
+        s->kvm_dirty_log_max_order =
+            kvm_vm_check_extension(s, KVM_CAP_DIRTY_LOG_RING_ENTRY_ORDER);
     }
 
     s->kvm_dirty_ring_size = ring_size;
@@ -2704,6 +2709,18 @@ uint32_t kvm_dirty_ring_size(void)
     return kvm_state->kvm_dirty_ring_size;
 }
 
+int kvm_dirty_log_set_order(int order)
+{
+    KVMState *s = kvm_state;
+
+    if (!s || !s->kvm_dirty_log_max_order) {
+        return 0;
+    }
+
+    return kvm_vm_enable_cap(s, KVM_CAP_DIRTY_LOG_RING_ENTRY_ORDER, 0,
+                             MIN(order, s->kvm_dirty_log_max_order));
+}
+
 static int do_kvm_create_vm(KVMState *s, int type)
 {
     int ret;
@@ -2853,7 +2870,10 @@ static int kvm_reset_vmfd(MachineState *ms)
     /* guest state is now unprotected again */
     kvm_state->guest_state_protected = false;
 
-    kvm_setup_dirty_ring(s);
+    ret = kvm_setup_dirty_ring(s);
+    if (ret < 0) {
+        return ret;
+    }
 
     /* rebind memory to new vm fd */
     ret = ram_block_rebind(&err);

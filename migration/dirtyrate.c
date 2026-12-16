@@ -12,6 +12,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
+#include "qemu/host-utils.h"
 #include "hw/core/cpu.h"
 #include "qapi/error.h"
 #include "system/ramblock.h"
@@ -759,6 +760,33 @@ void *get_dirtyrate_thread(void *arg)
 
     rcu_unregister_thread();
     return NULL;
+}
+
+bool dirty_log_check_max_entry_size(uint64_t size, Error **errp)
+{
+    if (size && (!is_power_of_2(size) || size < qemu_real_host_page_size())) {
+        error_setg(errp, "dirty-log-max-entry-size must be zero or a power "
+                   "of two at least as large as the host page size");
+        return false;
+    }
+    return true;
+}
+
+bool dirty_log_set_max_entry_size(uint64_t size, Error **dst_errp)
+{
+    uint64_t page_size = qemu_real_host_page_size();
+    int ret;
+
+    ret = kvm_dirty_log_set_order(size ? ctz64(size / page_size) : 0);
+    if (ret < 0) {
+        Error *local_err = NULL;
+
+        error_setg_errno(&local_err, -ret,
+                         "Failed to set dirty-log-max-entry-size");
+        error_propagate(dst_errp, local_err);
+        return false;
+    }
+    return true;
 }
 
 void qmp_calc_dirty_rate(int64_t calc_time,

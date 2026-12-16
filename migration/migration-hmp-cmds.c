@@ -448,6 +448,11 @@ void hmp_info_migrate_parameters(MonitorHMP *hmp, const QDict *qdict)
             MigrationParameter_str(MIGRATION_PARAMETER_VCPU_DIRTY_LIMIT),
             params->vcpu_dirty_limit);
 
+        monitor_hmp_printf(hmp, "%s: %" PRIu64 " bytes\n",
+            MigrationParameter_str(
+                MIGRATION_PARAMETER_DIRTY_LOG_MAX_ENTRY_SIZE),
+            params->dirty_log_max_entry_size);
+
         assert(params->has_mode);
         monitor_hmp_printf(hmp, "%s: %s\n",
             MigrationParameter_str(MIGRATION_PARAMETER_MODE),
@@ -741,6 +746,10 @@ void hmp_migrate_set_parameter(MonitorHMP *hmp, const QDict *qdict)
     case MIGRATION_PARAMETER_VCPU_DIRTY_LIMIT:
         p->has_vcpu_dirty_limit = true;
         visit_type_size(v, param, &p->vcpu_dirty_limit, &err);
+        break;
+    case MIGRATION_PARAMETER_DIRTY_LOG_MAX_ENTRY_SIZE:
+        p->has_dirty_log_max_entry_size = true;
+        visit_type_size(v, param, &p->dirty_log_max_entry_size, &err);
         break;
     case MIGRATION_PARAMETER_MODE:
         p->has_mode = true;

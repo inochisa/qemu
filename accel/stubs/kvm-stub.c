@@ -134,6 +134,11 @@ uint32_t kvm_dirty_ring_size(void)
     return 0;
 }
 
+int kvm_dirty_log_set_order(int order)
+{
+    return 0;
+}
+
 bool kvm_hwpoisoned_mem(void)
 {
     return false;

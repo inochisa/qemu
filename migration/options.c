@@ -36,6 +36,7 @@
 #include "migration.h"
 #include "migration-stats.h"
 #include "qemu-file.h"
+#include "dirtyrate.h"
 #include "ram.h"
 #include "options.h"
 #include "system/kvm.h"
@@ -1161,6 +1162,7 @@ static void migrate_mark_all_params_present(MigrationParameters *p)
         &p->has_announce_initial, &p->has_announce_max, &p->has_announce_rounds,
         &p->has_announce_step, &p->has_block_bitmap_mapping,
         &p->has_x_vcpu_dirty_limit_period, &p->has_vcpu_dirty_limit,
+        &p->has_dirty_log_max_entry_size,
         &p->has_mode, &p->has_zero_page_detection, &p->has_direct_io,
         &p->has_x_rdma_chunk_size, &p->has_cpr_exec_command, &p->has_local,
     };
@@ -1224,6 +1226,10 @@ static void migrate_post_update_params(MigrationParameters *new, Error **errp)
 
     if (new->has_block_bitmap_mapping) {
         s->has_block_bitmap_mapping = true;
+    }
+
+    if (new->has_dirty_log_max_entry_size) {
+        dirty_log_set_max_entry_size(new->dirty_log_max_entry_size, errp);
     }
 }
 
@@ -1401,6 +1407,11 @@ bool migrate_params_check(MigrationParameters *params, Error **errp)
     if (params->vcpu_dirty_limit < 1) {
         error_setg(errp,
                    "Parameter 'vcpu-dirty-limit' must be greater than 1 MB/s");
+        return false;
+    }
+
+    if (!dirty_log_check_max_entry_size(params->dirty_log_max_entry_size,
+                                        errp)) {
         return false;
     }
 

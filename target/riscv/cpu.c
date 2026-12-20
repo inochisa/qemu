@@ -1496,34 +1496,6 @@ static bool riscv_cpu_is_dynamic(Object *cpu_obj)
     return object_dynamic_cast(cpu_obj, TYPE_RISCV_DYNAMIC_CPU) != NULL;
 }
 
-#ifndef CONFIG_USER_ONLY
-static bool riscv_shdlt_observe_get(Object *obj, Error **errp)
-{
-    return qatomic_read(&RISCV_CPU(obj)->shdlt_observe);
-}
-
-static void riscv_shdlt_observe_set(Object *obj, bool value, Error **errp)
-{
-    qatomic_set(&RISCV_CPU(obj)->shdlt_observe, value);
-}
-
-static void riscv_shdlt_observe_count_get(Object *obj, Visitor *v,
-                                          const char *name, void *opaque,
-                                          Error **errp)
-{
-    RISCVCPU *cpu = RISCV_CPU(obj);
-    uint64_t value = qatomic_read(&cpu->shdlt_observe_count[(uintptr_t)opaque]);
-
-    visit_type_uint64(v, name, &value, errp);
-}
-
-static const char *const riscv_shdlt_observe_names[SHDLT_OBS_COUNT] = {
-    "x-shdlt-d-candidate", "x-shdlt-log-physical",
-    "x-shdlt-cas-mismatch", "x-shdlt-d-commit", "x-shdlt-log-commit",
-    "x-shdlt-buffer-full", "x-shdlt-log-error", "x-shdlt-pte-error",
-};
-#endif
-
 static void riscv_cpu_init(Object *obj)
 {
     RISCVCPUClass *mcc = RISCV_CPU_GET_CLASS(obj);
@@ -1538,18 +1510,6 @@ static void riscv_cpu_init(Object *obj)
     if (mcc->def->num_triggers) {
         env->num_triggers = mcc->def->num_triggers;
     }
-
-    if (tcg_enabled()) {
-        object_property_add_bool(obj, "x-shdlt-observe",
-                                 riscv_shdlt_observe_get,
-                                 riscv_shdlt_observe_set);
-        for (unsigned int i = 0; i < SHDLT_OBS_COUNT; i++) {
-            object_property_add(obj, riscv_shdlt_observe_names[i], "uint64",
-                                riscv_shdlt_observe_count_get, NULL, NULL,
-                                (void *)(uintptr_t)i);
-        }
-    }
-
 #endif /* CONFIG_USER_ONLY */
 
     cpu->user_options = g_hash_table_new(g_str_hash, g_str_equal);

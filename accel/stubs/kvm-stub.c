@@ -129,6 +129,16 @@ bool kvm_dirty_ring_enabled(void)
     return false;
 }
 
+bool kvm_manual_dirty_log_protect_enabled(void)
+{
+    return false;
+}
+
+bool kvm_dirty_log_initially_set_enabled(void)
+{
+    return false;
+}
+
 void kvm_dirty_log_error_reset(void)
 {
 }

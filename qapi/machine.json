@@ -2244,3 +2244,125 @@
 # Since: 1.2
 ##
 { 'command': 'query-cpu-definitions', 'returns': ['CpuDefinitionInfo'] }
+
+##
+# @ShdltObserverIdentity:
+#
+# Experimental nested-vCPU identity supplied by the local controller.
+# The controller must establish ownership from KVM identity events
+# before enabling observation.  Unregister before destroying the vCPU.
+#
+# @run-id: Fresh controller run identifier
+# @vm-id: KVM VM observation identifier within this L1 boot
+# @vcpu-id: KVM vCPU identifier, not an outer hart identifier
+# @buffer-generation: Allocation generation of this vCPU's log buffer
+# @buffer-address: Page-aligned buffer base in outer guest physical
+#     space
+#
+# Since: 11.2
+##
+{ 'struct': 'ShdltObserverIdentity',
+  'data': { 'run-id': 'str', 'vm-id': 'uint64', 'vcpu-id': 'uint32',
+            'buffer-generation': 'uint64', 'buffer-address': 'uint64' } }
+
+##
+# @ShdltObserverCounters:
+#
+# Cumulative events, read individually with atomic loads.
+#
+# @d-candidate: D-update candidates with a logger context enabled
+# @physical-log-writes: Completed log writes before PTE CAS
+# @cas-mismatch: D-update CAS mismatches with a logger context enabled
+# @d-commit: Successful D updates with a logger context enabled
+# @committed-log-entries: Successful PTE CAS followed by INDEX update
+# @buffer-full: Capacity faults before a log write
+# @log-error: Failed log writes
+# @pte-error: Failed PTE updates with a logger context enabled
+#
+# Since: 11.2
+##
+{ 'struct': 'ShdltObserverCounters',
+  'data': { 'd-candidate': 'uint64', 'physical-log-writes': 'uint64',
+            'cas-mismatch': 'uint64', 'd-commit': 'uint64',
+            'committed-log-entries': 'uint64', 'buffer-full': 'uint64',
+            'log-error': 'uint64', 'pte-error': 'uint64' } }
+
+##
+# @ShdltObserverContext:
+#
+# @identity: Registered nested-vCPU identity
+# @counters: Cumulative counts since registration
+#
+# Since: 11.2
+##
+{ 'struct': 'ShdltObserverContext',
+  'data': { 'identity': 'ShdltObserverIdentity',
+            'counters': 'ShdltObserverCounters' } }
+
+##
+# @ShdltObserverSnapshot:
+#
+# @read-start-ns: Host monotonic time before collection
+# @read-end-ns: Host monotonic time after collection
+# @consistency: Always APPROXIMATE; CPUs run during collection
+# @contexts: All currently registered nested-vCPU contexts
+# @unregistered: Unattributed events while any context was registered;
+#     cumulative across registrations and not charged to a VM
+#
+# Since: 11.2
+##
+{ 'struct': 'ShdltObserverSnapshot',
+  'data': { 'read-start-ns': 'int', 'read-end-ns': 'int',
+            'consistency': 'str', 'contexts': ['ShdltObserverContext'],
+            'unregistered': 'ShdltObserverCounters' } }
+
+##
+# @x-shdlt-observer-register:
+#
+# Register and enable a local experimental SHDLT observation context.
+# Rejects duplicate live buffers or VM/vCPU identities.
+# Not supported on targets other than RISC-V TCG.
+#
+# @context: Ownership established by the controller
+#
+# Features:
+# @unstable: Local experimental interface
+#
+# Since: 11.2
+##
+{ 'command': 'x-shdlt-observer-register',
+  'data': { 'context': 'ShdltObserverIdentity' },
+  'features': ['unstable'] }
+
+##
+# @x-query-shdlt-observer:
+#
+# Fetch every context in one command without stopping CPUs.
+# Individual counters are atomic.  Their relationships with each other
+# and with inner KVM harvest statistics are not an atomic snapshot.
+#
+# Features:
+# @unstable: Local experimental interface
+#
+# Since: 11.2
+##
+{ 'command': 'x-query-shdlt-observer',
+  'returns': 'ShdltObserverSnapshot', 'features': ['unstable'] }
+
+##
+# @x-shdlt-observer-unregister:
+#
+# Disable and remove an observation context.  Save the final snapshot
+# first.  The caller must quiesce vCPU logging before unregistering
+# or reusing its buffer.  A stale identity cannot remove a newer one.
+#
+# @context: Exact identity supplied at registration
+#
+# Features:
+# @unstable: Local experimental interface
+#
+# Since: 11.2
+##
+{ 'command': 'x-shdlt-observer-unregister',
+  'data': { 'context': 'ShdltObserverIdentity' },
+  'features': ['unstable'] }

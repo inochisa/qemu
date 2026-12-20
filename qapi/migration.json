@@ -1940,6 +1940,83 @@
 { 'enum': 'DirtyLogSessionBackend', 'data': [ 'wp', 'shdlt' ] }
 
 ##
+# @DirtyLogRefreshPolicy:
+#
+# @single-epoch: Keep the original START/STOP-only behavior.
+# @periodic-time: Refresh at monotonic host-time intervals.
+# @dirty-count: Refresh when a full-RAM dirty count reaches a limit.
+#
+# Since: 11.2
+##
+{ 'enum': 'DirtyLogRefreshPolicy',
+  'data': [ 'single-epoch', 'periodic-time', 'dirty-count' ] }
+
+##
+# @DirtyLogEpochTrigger:
+#
+# @periodic-time: Periodic deadline.
+# @dirty-count: Observed dirty-page limit.
+# @stop: Final partial epoch at STOP.
+#
+# Since: 11.2
+##
+{ 'enum': 'DirtyLogEpochTrigger',
+  'data': [ 'periodic-time', 'dirty-count', 'stop' ] }
+
+##
+# @DirtyLogEpochInfo:
+#
+# Bounded full-RAM epoch summary.  Dirty pages are unique within an
+# epoch, not across the session.  Times use a monotonic host clock.
+#
+# @epoch: One-based completed epoch number.
+#
+# @trigger: Reason for this checkpoint.
+#
+# @requested-ns: Deadline or command time.
+#
+# @started-ns: Beginning of full-RAM collection.
+#
+# @ended-ns: End of rearm.
+#
+# @pause-ns: Time from vCPU pause request through resume.
+#
+# @collect-ns: Full-RAM GET/sync time before atomic snapshots.
+#
+# @rearm-ns: Snapshot/tally, CLEAR/reprotect and after-sync time;
+#   this is not isolated KVM rearm latency.
+#
+# @dirty-pages: Unique dirty pages in this full-RAM epoch.
+#
+# @overshoot-pages: Dirty-count pages beyond the requested limit.
+#
+# @skipped-deadlines: Cumulative periodic deadlines not serviced.
+#
+# Since: 11.2
+##
+{ 'struct': 'DirtyLogEpochInfo',
+  'data': { 'epoch': 'uint64', 'trigger': 'DirtyLogEpochTrigger',
+            'requested-ns': 'uint64', 'started-ns': 'uint64',
+            'ended-ns': 'uint64', 'pause-ns': 'uint64',
+            'collect-ns': 'uint64', 'rearm-ns': 'uint64',
+            'dirty-pages': 'uint64', 'overshoot-pages': 'uint64',
+            'skipped-deadlines': 'uint64' } }
+
+##
+# @X_DIRTY_LOG_EPOCH:
+#
+# A full-RAM checkpoint completed.  No large bitmap is transmitted.
+#
+# @id: Session ID.
+#
+# @summary: Completed epoch summary.
+#
+# Since: 11.2
+##
+{ 'event': 'X_DIRTY_LOG_EPOCH',
+  'data': { 'id': 'uint64', 'summary': 'DirtyLogEpochInfo' } }
+
+##
 # @DirtyLogSessionState:
 #
 # Experimental dirty-log collection state.
@@ -1981,6 +2058,28 @@
 # @dirty-count: Number of dirty pages, if closed.
 #
 # @dirty-bitmap: Little-endian page bits as hex bytes, if closed.
+#   For a refreshing session this describes only the final partial
+#   epoch's diagnostic range, not a session-wide union.
+#
+# @refresh-policy: Selected refresh policy.
+#
+# @refresh-interval-ms: Periodic deadline spacing, if selected.
+#
+# @dirty-page-limit: Dirty-page threshold, if selected.
+#
+# @observation-interval-ms: Threshold poll spacing, if selected.
+#
+# @ram-pages: Number of tracked pages across the full RAM scope.
+#
+# @manual-protect-enabled: Actual negotiated manual protection state.
+#
+# @initially-set-enabled: Actual negotiated initially-set state.
+#
+# @epoch-count: Completed full-RAM checkpoints, including STOP.
+#
+# @missed-deadlines: Periodic deadlines skipped rather than caught up.
+#
+# @last-epoch: Most recent completed full-RAM checkpoint, if any.
 #
 # @error: Failure or abort reason, if no complete result is available.
 #
@@ -1992,13 +2091,24 @@
             'gpa-start': 'uint64', 'page-count': 'uint64',
             'armed-ns': 'uint64', '*stopped-ns': 'uint64',
             '*dirty-count': 'uint64', '*dirty-bitmap': 'str',
+            '*refresh-policy': 'DirtyLogRefreshPolicy',
+            '*refresh-interval-ms': 'uint64',
+            '*dirty-page-limit': 'uint64',
+            '*observation-interval-ms': 'uint64',
+            '*ram-pages': 'uint64',
+            'manual-protect-enabled': 'bool',
+            'initially-set-enabled': 'bool',
+            '*epoch-count': 'uint64',
+            '*missed-deadlines': 'uint64',
+            '*last-epoch': 'DirtyLogEpochInfo',
             '*error': 'str' } }
 
 ##
 # @x-dirty-log-start:
 #
-# Start an experimental single-vCPU KVM bitmap collection.  The
-# guest must remain READY until the controller issues GO.
+# Start experimental KVM bitmap collection for a fixed vCPU
+# topology.
+# The guest must remain READY until the controller issues GO.
 # The VM may be running or paused; its runstate is preserved.
 # A fully released closed, failed, or aborted session may be replaced
 # by a new session with a new ID.  Validating the new request precedes
@@ -2010,11 +2120,24 @@
 #
 # @page-count: Number of 4 KiB pages.
 #
+# @refresh-policy: Optional refresh policy; defaults to single-epoch.
+#
+# @refresh-interval-ms: Positive interval for periodic-time only.
+#
+# @dirty-page-limit: Required only for dirty-count; positive and no
+#   larger than the full tracked RAM page count.
+#
+# @observation-interval-ms: Positive interval for dirty-count only.
+#
 # Since: 11.2
 ##
 { 'command': 'x-dirty-log-start',
   'data': { 'expected-backend': 'DirtyLogSessionBackend',
-            'gpa-start': 'uint64', 'page-count': 'uint64' },
+            'gpa-start': 'uint64', 'page-count': 'uint64',
+            '*refresh-policy': 'DirtyLogRefreshPolicy',
+            '*refresh-interval-ms': 'uint64',
+            '*dirty-page-limit': 'uint64',
+            '*observation-interval-ms': 'uint64' },
   'returns': 'DirtyLogSessionInfo' }
 
 ##

@@ -28,6 +28,7 @@ riscv_system_ss.add(files(
   'machine.c',
   'time_helper.c',
   'riscv-qmp-cmds.c',
+  'shdlt-observer.c',
 ))
 
 subdir('tcg')

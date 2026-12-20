@@ -2687,6 +2687,19 @@ bool kvm_dirty_ring_enabled(void)
     return kvm_state && kvm_state->kvm_dirty_ring_size;
 }
 
+bool kvm_manual_dirty_log_protect_enabled(void)
+{
+    return kvm_state &&
+        (kvm_state->manual_dirty_log_protect &
+         KVM_DIRTY_LOG_MANUAL_PROTECT_ENABLE);
+}
+
+bool kvm_dirty_log_initially_set_enabled(void)
+{
+    return kvm_state &&
+        (kvm_state->manual_dirty_log_protect & KVM_DIRTY_LOG_INITIALLY_SET);
+}
+
 static void query_stats_cb(StatsResultList **result, StatsTarget target,
                            strList *names, strList *targets, Error **errp);
 static void query_stats_schemas_cb(StatsSchemaList **result, Error **errp);

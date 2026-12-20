@@ -111,7 +111,7 @@ class L2Runner:
                 data = self.seen[:match.end()]
                 self.seen = self.seen[match.end():]
                 return data
-            error = re.search(rb"(?:Q6C_ERROR|Q6D_ERROR)[^\r\n]*\r*\n", self.seen)
+            error = re.search(rb"(?:Q6A_ERROR|Q6C_ERROR|Q6D_ERROR)[^\r\n]*\r*\n", self.seen)
             if error:
                 raise RuntimeError(error.group().decode(errors="replace").strip())
             if self.process.poll() is not None:

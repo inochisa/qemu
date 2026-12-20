@@ -478,7 +478,7 @@ static int qcrypto_nettle_aes_gcm_gettag(QCryptoCipher *cipher,
     QCryptoNettleAESGCM *ctx = container_of(cipher, QCryptoNettleAESGCM, base);
 
     gcm_digest(&ctx->gcm_ctx, &ctx->gcm_key, &ctx->cipher, ctx->encrypt,
-               len, tag);
+               tag);
     return 0;
 }
 

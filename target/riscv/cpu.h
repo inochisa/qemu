@@ -587,9 +587,6 @@ struct ArchCPU {
 
     CPURISCVState env;
 
-    bool shdlt_observe;
-    uint64_t shdlt_observe_count[SHDLT_OBS_COUNT];
-
     GDBFeature dyn_csr_feature;
     GDBFeature dyn_vreg_feature;
 
@@ -785,15 +782,9 @@ static inline const RISCVCPUConfig *riscv_cpu_cfg(CPURISCVState *env)
     return &env_archcpu(env)->cfg;
 }
 
-static inline void riscv_shdlt_observe(CPURISCVState *env,
-                                       RISCVSHDLTObserveEvent event)
-{
-    RISCVCPU *cpu = env_archcpu(env);
-
-    if (qatomic_read(&cpu->shdlt_observe)) {
-        qatomic_inc(&cpu->shdlt_observe_count[event]);
-    }
-}
+#ifndef CONFIG_USER_ONLY
+void riscv_shdlt_observe(CPURISCVState *env, RISCVSHDLTObserveEvent event);
+#endif
 
 #if !defined(CONFIG_USER_ONLY)
 static inline privilege_mode_t cpu_address_mode(CPURISCVState *env)

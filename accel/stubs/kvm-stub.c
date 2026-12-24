@@ -139,6 +139,16 @@ int kvm_dirty_log_set_order(int order)
     return 0;
 }
 
+uint64_t kvm_dirty_log_entry_size_limit(void)
+{
+    return qemu_real_host_page_size();
+}
+
+uint64_t kvm_dirty_log_take_max_entry_size(void)
+{
+    return 0;
+}
+
 bool kvm_hwpoisoned_mem(void)
 {
     return false;

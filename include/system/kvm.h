@@ -540,6 +540,8 @@ bool kvm_dirty_ring_enabled(void);
 uint32_t kvm_dirty_ring_size(void);
 
 int kvm_dirty_log_set_order(int order);
+uint64_t kvm_dirty_log_entry_size_limit(void);
+uint64_t kvm_dirty_log_take_max_entry_size(void);
 
 void kvm_mark_guest_state_protected(void);
 

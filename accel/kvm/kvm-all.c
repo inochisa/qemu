@@ -988,6 +988,11 @@ static uint64_t kvm_dirty_ring_mark_pages(KVMState *s, uint32_t as_id,
     }
 
     bitmap_set(mem->dirty_bmap, offset, pages);
+    /* In-flight faults can still report entries above the new limit. */
+    if (pages > s->kvm_dirty_log_peak_pages &&
+        order <= s->kvm_dirty_log_order) {
+        s->kvm_dirty_log_peak_pages = pages;
+    }
     return pages;
 }
 
@@ -2712,13 +2717,39 @@ uint32_t kvm_dirty_ring_size(void)
 int kvm_dirty_log_set_order(int order)
 {
     KVMState *s = kvm_state;
+    int ret;
 
     if (!s || !s->kvm_dirty_log_max_order) {
         return 0;
     }
 
-    return kvm_vm_enable_cap(s, KVM_CAP_DIRTY_LOG_RING_ENTRY_ORDER, 0,
-                             MIN(order, s->kvm_dirty_log_max_order));
+    order = MIN(order, s->kvm_dirty_log_max_order);
+    ret = kvm_vm_enable_cap(s, KVM_CAP_DIRTY_LOG_RING_ENTRY_ORDER, 0, order);
+    if (!ret) {
+        s->kvm_dirty_log_order = order;
+        s->kvm_dirty_log_peak_pages = 0;
+    }
+    return ret;
+}
+
+uint64_t kvm_dirty_log_entry_size_limit(void)
+{
+    uint64_t page_size = qemu_real_host_page_size();
+
+    return kvm_state ? page_size << kvm_state->kvm_dirty_log_order : page_size;
+}
+
+uint64_t kvm_dirty_log_take_max_entry_size(void)
+{
+    KVMState *s = kvm_state;
+    uint64_t pages;
+
+    if (!s) {
+        return 0;
+    }
+    pages = s->kvm_dirty_log_peak_pages;
+    s->kvm_dirty_log_peak_pages = 0;
+    return pages * qemu_real_host_page_size();
 }
 
 static int do_kvm_create_vm(KVMState *s, int type)

@@ -294,14 +294,23 @@
 #     average memory load of the virtual CPU indirectly.  Note that
 #     zero means guest doesn't dirty memory.  (Since 8.1)
 #
+# @dirty-log-entry-size-limit: Current dirty log entry size limit in
+#     bytes when @x-auto-reduce-dirty-log-entry-size is enabled.
+#     Actual entries can be smaller.  (Since 12.0)
+#
+# @dirty-log-entry-size-reductions: Number of automatic reductions of
+#     the entry size limit during this migration.  Only present with
+#     @x-auto-reduce-dirty-log-entry-size.  (Since 12.0)
+#
 # @remaining: amount of bytes remaining to be migrated system-wide,
 #     includes both RAM and all devices (like VFIO).  (Since 11.1)
 #
 # Features:
 #
 # @unstable: Members @postcopy-latency, @postcopy-vcpu-latency,
-#     @postcopy-latency-dist, @postcopy-non-vcpu-latency are
-#     experimental.
+#     @postcopy-latency-dist, @postcopy-non-vcpu-latency,
+#     @dirty-log-entry-size-limit and @dirty-log-entry-size-reductions
+#     are experimental.
 #
 # Since: 0.14
 ##
@@ -329,7 +338,11 @@
                'type': 'uint64', 'features': [ 'unstable' ] },
            '*socket-address': ['SocketAddress'],
            '*dirty-limit-throttle-time-per-round': 'uint64',
-           '*dirty-limit-ring-full-time': 'uint64'} }
+           '*dirty-limit-ring-full-time': 'uint64',
+           '*dirty-log-entry-size-limit': {
+               'type': 'size', 'features': [ 'unstable' ] },
+           '*dirty-log-entry-size-reductions': {
+               'type': 'uint64', 'features': [ 'unstable' ] } } }
 
 ##
 # @query-migrate:

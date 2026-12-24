@@ -43,6 +43,8 @@ typedef struct {
      * estimation on total remaining data.
      */
     uint64_t dirty_bytes_total;
+    /* Successful automatic reductions during this migration. */
+    uint64_t dirty_log_entry_size_reductions;
     /*
      * Number of pages dirtied per second.
      */

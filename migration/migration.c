@@ -1195,6 +1195,14 @@ static void populate_ram_info(MigrationInfo *info, MigrationState *s)
         info->cpu_throttle_percentage = cpu_throttle_get_percentage();
     }
 
+    if (migrate_auto_reduce_dirty_log_entry_size()) {
+        info->has_dirty_log_entry_size_limit = true;
+        info->dirty_log_entry_size_limit = kvm_dirty_log_entry_size_limit();
+        info->has_dirty_log_entry_size_reductions = true;
+        info->dirty_log_entry_size_reductions =
+            qatomic_read(&mig_stats.dirty_log_entry_size_reductions);
+    }
+
     if (s->state != MIGRATION_STATUS_COMPLETED) {
         info->ram->remaining = ram_bytes_remaining();
         info->ram->dirty_pages_rate =

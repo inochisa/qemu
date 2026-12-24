@@ -1171,11 +1171,15 @@ static void migration_dirty_limit_guest(void)
 static bool migration_reduce_dirty_log_entry_size(uint64_t size)
 {
     Error *err = NULL;
+    uint64_t limit = kvm_dirty_log_entry_size_limit();
     bool success;
 
     /* Exclude the largest observed size and let KVM select the next one. */
     success = dirty_log_set_max_entry_size(size / 2, &err);
-    if (!success) {
+    trace_migration_dirty_log_reduce(limit, size / 2, success);
+    if (success) {
+        qatomic_inc(&mig_stats.dirty_log_entry_size_reductions);
+    } else {
         warn_report_err_once(err);
     }
     return success;
@@ -1193,6 +1197,8 @@ static void migration_trigger_throttle(RAMState *rs, bool last_stage)
     if (migrate_auto_reduce_dirty_log_entry_size() && !last_stage &&
         migrate_get_current()->state == MIGRATION_STATUS_ACTIVE) {
         entry_size = kvm_dirty_log_take_max_entry_size();
+        trace_migration_dirty_log_window(bytes_dirty_period, bytes_xfer_period,
+                                         entry_size);
     }
 
     /*

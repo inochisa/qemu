@@ -60,6 +60,7 @@
 #include "multifd.h"
 #include "system/runstate.h"
 #include "rdma.h"
+#include "dirtyrate.h"
 #include "options.h"
 #include "system/dirtylimit.h"
 #include "system/kvm.h"
@@ -1167,13 +1168,32 @@ static void migration_dirty_limit_guest(void)
     trace_migration_dirty_limit_guest(quota_dirtyrate);
 }
 
-static void migration_trigger_throttle(RAMState *rs)
+static bool migration_reduce_dirty_log_entry_size(uint64_t size)
+{
+    Error *err = NULL;
+    bool success;
+
+    /* Exclude the largest observed size and let KVM select the next one. */
+    success = dirty_log_set_max_entry_size(size / 2, &err);
+    if (!success) {
+        warn_report_err_once(err);
+    }
+    return success;
+}
+
+static void migration_trigger_throttle(RAMState *rs, bool last_stage)
 {
     uint64_t threshold = migrate_throttle_trigger_threshold();
     uint64_t bytes_xfer_period =
         migration_transferred_bytes() - rs->bytes_xfer_prev;
     uint64_t bytes_dirty_period = rs->num_dirty_pages_period * TARGET_PAGE_SIZE;
     uint64_t bytes_dirty_threshold = bytes_xfer_period * threshold / 100;
+    uint64_t entry_size = 0;
+
+    if (migrate_auto_reduce_dirty_log_entry_size() && !last_stage &&
+        migrate_get_current()->state == MIGRATION_STATUS_ACTIVE) {
+        entry_size = kvm_dirty_log_take_max_entry_size();
+    }
 
     /*
      * The following detection logic can be refined later. For now:
@@ -1185,6 +1205,10 @@ static void migration_trigger_throttle(RAMState *rs)
     if ((bytes_dirty_period > bytes_dirty_threshold) &&
         (++rs->dirty_rate_high_cnt >= 2)) {
         rs->dirty_rate_high_cnt = 0;
+        if (entry_size > qemu_real_host_page_size() &&
+            migration_reduce_dirty_log_entry_size(entry_size)) {
+            return;
+        }
         if (migrate_auto_converge()) {
             trace_migration_throttle();
             mig_throttle_guest_down(bytes_dirty_period,
@@ -1222,7 +1246,7 @@ static void migration_bitmap_sync(RAMState *rs, bool last_stage)
 
     /* more than 1 second = 1000 millisecons */
     if (end_time > rs->time_last_bitmap_sync + 1000) {
-        migration_trigger_throttle(rs);
+        migration_trigger_throttle(rs, last_stage);
 
         migration_update_rates(rs, end_time);
 
@@ -2942,6 +2966,9 @@ static bool ram_init_bitmaps(RAMState *rs, Error **errp)
                 goto out_unlock;
             }
             migration_bitmap_sync_precopy(false);
+            if (migrate_auto_reduce_dirty_log_entry_size()) {
+                kvm_dirty_log_take_max_entry_size();
+            }
         }
     }
 out_unlock:

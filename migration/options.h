@@ -26,6 +26,7 @@ extern const size_t migration_properties_count;
 /* capabilities */
 
 bool migrate_auto_converge(void);
+bool migrate_auto_reduce_dirty_log_entry_size(void);
 bool migrate_colo(void);
 bool migrate_dirty_bitmaps(void);
 bool migrate_events(void);

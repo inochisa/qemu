@@ -518,9 +518,15 @@
 #     each RAM page.  Requires a migration URI that supports seeking,
 #     such as a file.  (since 9.0)
 #
+# @x-auto-reduce-dirty-log-entry-size: On the source, try reducing
+#     the dirty log entry size limit before throttling the guest.
+#     Can be used alone or with @auto-converge or @dirty-limit.
+#     Has no effect on hosts without multi-page entries.  (Since 12.0)
+#
 # Features:
 #
-# @unstable: Members @x-colo and @x-ignore-shared are experimental.
+# @unstable: Members @x-colo, @x-ignore-shared and
+#     @x-auto-reduce-dirty-log-entry-size are experimental.
 #
 # Since: 1.2
 ##
@@ -534,7 +540,9 @@
            { 'name': 'x-ignore-shared', 'features': [ 'unstable' ] },
            'validate-uuid', 'background-snapshot',
            'zero-copy-send', 'postcopy-preempt', 'switchover-ack',
-           'dirty-limit', 'mapped-ram'] }
+           'dirty-limit', 'mapped-ram',
+           { 'name': 'x-auto-reduce-dirty-log-entry-size',
+             'features': [ 'unstable' ] } ] }
 
 ##
 # @MigrationCapabilityStatus:

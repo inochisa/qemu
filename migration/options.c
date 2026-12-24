@@ -205,6 +205,8 @@ const Property migration_properties[] = {
     DEFINE_PROP_MIG_CAP("x-xbzrle", MIGRATION_CAPABILITY_XBZRLE),
     DEFINE_PROP_MIG_CAP("x-rdma-pin-all", MIGRATION_CAPABILITY_RDMA_PIN_ALL),
     DEFINE_PROP_MIG_CAP("x-auto-converge", MIGRATION_CAPABILITY_AUTO_CONVERGE),
+    DEFINE_PROP_MIG_CAP("x-auto-reduce-dirty-log-entry-size",
+            MIGRATION_CAPABILITY_X_AUTO_REDUCE_DIRTY_LOG_ENTRY_SIZE),
     DEFINE_PROP_MIG_CAP("x-events", MIGRATION_CAPABILITY_EVENTS),
     DEFINE_PROP_MIG_CAP("x-postcopy-ram", MIGRATION_CAPABILITY_POSTCOPY_RAM),
     DEFINE_PROP_MIG_CAP("x-postcopy-preempt",
@@ -311,6 +313,14 @@ bool migrate_auto_converge(void)
     MigrationState *s = migrate_get_current();
 
     return s->capabilities[MIGRATION_CAPABILITY_AUTO_CONVERGE];
+}
+
+bool migrate_auto_reduce_dirty_log_entry_size(void)
+{
+    MigrationState *s = migrate_get_current();
+
+    return s->capabilities[
+        MIGRATION_CAPABILITY_X_AUTO_REDUCE_DIRTY_LOG_ENTRY_SIZE];
 }
 
 bool migrate_send_switchover_start(void)

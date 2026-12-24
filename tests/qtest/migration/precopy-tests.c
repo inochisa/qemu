@@ -25,6 +25,7 @@
 #include "qemu/option.h"
 #include "qemu/range.h"
 #include "qemu/sockets.h"
+#include "qemu/units.h"
 
 
 /*
@@ -70,6 +71,36 @@ static void test_precopy_unix_dirty_ring(char *name, MigrateCommon *args)
      */
     args->live = true;
     args->start.use_dirty_ring = true;
+    test_precopy_unix_common(args);
+}
+
+static void *migrate_hook_start_dirty_log_fallback(QTestState *from,
+                                                   QTestState *to)
+{
+    migrate_set_capability(from, "x-auto-reduce-dirty-log-entry-size", true);
+    migrate_set_capability(from, "auto-converge", true);
+    migrate_set_parameter_int(from, "dirty-log-max-entry-size", 2 * MiB);
+    return NULL;
+}
+
+static void migrate_hook_end_dirty_log_fallback(QTestState *from,
+                                               QTestState *to, void *opaque)
+{
+    QDict *info = migrate_query_not_failed(from);
+
+    /* Without a dirty ring the source can only log host pages. */
+    g_assert_cmpuint(qdict_get_int(info, "dirty-log-entry-size-limit"), ==,
+                     qemu_real_host_page_size());
+    g_assert_cmpuint(qdict_get_int(info, "dirty-log-entry-size-reductions"),
+                     ==, 0);
+    qobject_unref(info);
+}
+
+static void test_precopy_dirty_log_fallback(char *name, MigrateCommon *args)
+{
+    args->live = true;
+    args->start_hook = migrate_hook_start_dirty_log_fallback;
+    args->end_hook = migrate_hook_end_dirty_log_fallback;
     test_precopy_unix_common(args);
 }
 
@@ -1119,6 +1150,8 @@ void migration_test_add_precopy(MigrationTestEnv *env)
                        test_precopy_tcp_plain_gmemfd);
     migration_test_add("/migration/precopy/tcp/plain/switchover-ack",
                        test_precopy_tcp_switchover_ack);
+    migration_test_add("/migration/precopy/dirty-log-fallback",
+                       test_precopy_dirty_log_fallback);
 
 #ifndef _WIN32
     migration_test_add("/migration/precopy/fd/tcp",

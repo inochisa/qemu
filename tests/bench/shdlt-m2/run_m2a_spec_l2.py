@@ -12,6 +12,7 @@ import time
 
 from q6d_contract import counter_deltas
 from run_q6d_l2 import L2Runner, atomic_json, sha256
+import ring_session
 
 SPEC_BENCHMARKS = (
     "502.gcc_r", "505.mcf_r", "519.lbm_r", "520.omnetpp_r",
@@ -50,7 +51,7 @@ def wait_file(runner, path, timeout, drain_qmp=False, advisory=False):
             runner.qmp_log.write(json.dumps({"clock": "L1_MONOTONIC",
                                               "time_ns": time.monotonic_ns(),
                                               "receive": event}) + "\n")
-            if event.get("event") != "X_DIRTY_LOG_EPOCH":
+            if event.get("event") != runner.window_event:
                 raise RuntimeError("unexpected QMP message during SPEC")
             runner.results.setdefault("epoch_events", []).append(event["data"])
 
@@ -189,12 +190,17 @@ class SpecRunner(L2Runner):
 
     def run_spec(self):
         args, control = self.args, self.args.control
+        ring = getattr(args, "collection", "bitmap") == "ring"
+        self.window_event = ring_session.EVENT if ring else "X_DIRTY_LOG_EPOCH"
+        accel = "kvm"
+        if ring:
+            accel += f",dirty-ring-size={ring_session.RING_SIZE}"
         self.spec_launched = False
         qmp_path = Path(f"/tmp/m2a-{args.run_id}.qmp")
         if qmp_path.exists():
             raise FileExistsError(qmp_path)
         command = [str(args.qemu), "-name", f"m2a-{args.run_id}",
-                   "-machine", "virt", "-accel", "kvm", "-cpu", "host",
+                   "-machine", "virt", "-accel", accel, "-cpu", "host",
                    "-smp", str(len(args.vcpu_affinity) if getattr(args, "vcpu_affinity", None) else 1),
                    "-m", "2G", "-bios", "none", "-kernel",
                    str(args.uboot), "-drive",
@@ -257,11 +263,15 @@ class SpecRunner(L2Runner):
         if args.backend != "off":
             started = self.qmp("x-dirty-log-start", {
                 "expected-backend": args.backend,
+                **({"collection": "ring"} if ring else {}),
                 "gpa-start": 0x80000000, "page-count": 4096,
                 "refresh-policy": "periodic-time",
                 "refresh-interval-ms": args.refresh_interval_ms})
             self.active_session = require_periodic_armed(started,
                                                          args.refresh_interval_ms)
+            if ring:
+                ring_session.check_start(started, args.backend,
+                                         args.refresh_interval_ms)
             self.results["session"] = {"start": started,
                                         "stats_before_go": self.stats()}
         else:
@@ -279,6 +289,8 @@ class SpecRunner(L2Runner):
                               drain_qmp=args.backend != "off")
             if ready.get("run_id") != args.run_id:
                 raise RuntimeError("wrong outer observer GO identity")
+        if ring:
+            self.results["session"]["roi_before_go"] = ring_session.sample(self)
         signal(control, "go.json", args.run_id, "pre")
         self.results["go_l1_ns"] = time.monotonic_ns()
         self.results["post_hook"] = wait_file(self, control / "post.done.json",
@@ -293,6 +305,8 @@ class SpecRunner(L2Runner):
             if args.backend != "off":
                 session = self.results["session"]
                 session_id = self.active_session
+                if ring:
+                    session["roi_after_post"] = ring_session.sample(self)
                 stopped = self.qmp("x-dirty-log-stop", {"id": session_id})
                 session["stop"] = stopped
                 if stopped.get("state") != "closed":
@@ -342,12 +356,16 @@ class SpecRunner(L2Runner):
                                 (json.loads(line) for line in
                                  (self.out / "qmp.jsonl").read_text().splitlines())
                                 if item.get("receive", {}).get("event") ==
-                                "X_DIRTY_LOG_EPOCH"]
-                self.results["epoch_coverage"] = validate_epoch_stream(
-                    epoch_events, stopped, session["start"], session_id,
-                    args.refresh_interval_ms, self.results["go_l1_ns"],
-                    self.results["post_l1_ns"])
+                                self.window_event]
                 self.results["epoch_events"] = epoch_events
+                if ring:
+                    self.results["epoch_coverage"] = ring_session.validate_ring(
+                        self.results, args.refresh_interval_ms)
+                else:
+                    self.results["epoch_coverage"] = validate_epoch_stream(
+                        epoch_events, stopped, session["start"], session_id,
+                        args.refresh_interval_ms, self.results["go_l1_ns"],
+                        self.results["post_l1_ns"])
                 session["dirty_counter_delta"] = counter_deltas(
                     session["stats_before_go"]["dirty"],
                     session["stats_after_stop"]["dirty"])
@@ -425,6 +443,8 @@ class SpecRunner(L2Runner):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("off", "wp", "shdlt"), required=True)
+    parser.add_argument("--collection", choices=("bitmap", "ring"),
+                        default="bitmap")
     parser.add_argument("--benchmark", choices=SPEC_BENCHMARKS,
                         default="531.deepsjeng_r")
     parser.add_argument("--run-id", required=True)
@@ -453,6 +473,9 @@ def main():
         parser.error("dual-vCPU affinity requires two distinct nonnegative L1 harts")
     if args.observer_sync and args.vcpu_affinity is None:
         parser.error("observer synchronization requires pinned dual-vCPU mode")
+    if args.collection == "ring" and (args.backend == "off" or
+                                      not args.observer_sync):
+        parser.error("ring requires a tracked, pinned two-vCPU observer run")
     for path in (args.qemu, args.uboot, args.disk, args.control / "guest.sh"):
         if not path.is_file():
             parser.error(f"missing input: {path}")
@@ -470,6 +493,9 @@ def main():
                "bitmap_scope": "DIAGNOSTIC_RANGE" if args.backend != "off" else "NOT_APPLICABLE",
                "input_sha256": {str(path): sha256(path) for path in
                                 (args.qemu, args.uboot, args.control / "guest.sh")}}
+    if args.collection == "ring":
+        results.update(schema="m2-b-spec-l2-v4", collection="ring",
+                       bitmap_scope="NOT_APPLICABLE")
     atomic_json(args.output / "results.json", results)
     runner = SpecRunner(args, args.output, results)
     try:

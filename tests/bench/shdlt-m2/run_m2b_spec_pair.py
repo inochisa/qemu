@@ -124,7 +124,7 @@ def rsf_runtime(control, benchmark):
     return float(matches[0])
 
 
-def check_inner(record, backend, affinity):
+def check_inner(record, backend, affinity, collection="bitmap"):
     expected = {"off": "OFF_NO_SESSION", "wp": "WP", "shdlt": "SHDLT"}[backend]
     inner = record.get("inner", {})
     if (inner.get("status") != "PASS" or
@@ -133,7 +133,9 @@ def check_inner(record, backend, affinity):
             inner.get("runcpu_status") != "PASS" or
             inner.get("shutdown_exit_code") != 0):
         raise RuntimeError(f"L2 result did not pass: {record.get('run_id')}")
-    if (inner.get("schema") != "m2-b-spec-l2-v3" or
+    version = "v4" if collection == "ring" else "v3"
+    if (inner.get("schema") != f"m2-b-spec-l2-{version}" or
+            inner.get("collection", "bitmap") != collection or
             inner.get("vcpu_count") != 2 or
             inner.get("observer_sync") is not True or
             [item.get("l1_hart") for item in inner.get("vcpu_affinity", [])] != list(affinity)):
@@ -162,6 +164,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", choices=COMPONENTS)
     parser.add_argument("--backend", choices=("off", "shdlt", "wp"))
+    parser.add_argument("--collection", choices=("bitmap", "ring"),
+                        default="bitmap")
     parser.add_argument("--repetitions", nargs=2, type=int)
     parser.add_argument("--run-prefix", default="m2b-1107")
     parser.add_argument("--output", type=Path)
@@ -177,6 +181,8 @@ def main():
         return
     if args.benchmark is None or args.backend is None or args.repetitions is None:
         parser.error("benchmark, backend and repetitions are required")
+    if args.collection == "ring" and args.backend == "off":
+        parser.error("ring requires WP or SHDLT")
     try:
         reps = repetition_pair(args.repetitions)
     except ValueError as error:
@@ -200,7 +206,8 @@ def main():
     uboot = NFS_HOME / ".cache/kvm-fstab-fix.aIms8z/u-boot-kvm.elf"
     guest_script = HERE / "run_m2a_spec_guest.sh"
     l2_sources = (HERE / "run_m2a_spec_l2.py", HERE / "run_q6d_l2.py",
-                  HERE / "q6d_contract.py", HERE / "m2b_identity.py")
+                  HERE / "q6d_contract.py", HERE / "m2b_identity.py",
+                  HERE / "ring_session.py")
     inputs = (Path(__file__), guest_script, *l2_sources,
               HERE / "run_m2a_spec_outer.py", HERE / "run_q6d_outer.py",
               HERE / "m2b_observer.py",
@@ -244,6 +251,8 @@ def main():
               "input_sha256": {str(path): sha256(path) for path in inputs},
               "base_identity": {"path": str(base), "size": base.stat().st_size,
                                 "sha256": BASE_SHA256}}
+    if args.collection == "ring":
+        result.update(schema="m2-b-spec-two-l2-pair-v4", collection="ring")
     atomic_json(args.output / "results.json", result)
     for run_id, disk, remote_dir in zip(run_ids, disks, remote_dirs):
         subprocess.run(["qemu-img", "create", "-f", "qcow2", "-F", "qcow2",
@@ -331,6 +340,7 @@ def main():
 
             def run_one(run_id, disk, remote_dir, affinity):
                 cmd = ["python3", "run_m2a_spec_l2.py", "--backend", args.backend,
+                       "--collection", args.collection,
                        "--benchmark", args.benchmark, "--run-id", run_id,
                        "--qemu", str(guest_inner_qemu),
                        "--uboot", "/home/inochi/.cache/kvm-fstab-fix.aIms8z/u-boot-kvm.elf",
@@ -503,7 +513,7 @@ def main():
                         atomic_json(args.output / "results.json", result)
                     raise
             for record, affinity in zip(records, L1_HARTS):
-                check_inner(record, args.backend, affinity)
+                check_inner(record, args.backend, affinity, args.collection)
                 if record.get("overlay_check", {}).get("exit_code") != 0:
                     raise RuntimeError(f"overlay check failed: {record['run_id']}")
             result["pair_metrics"] = pair_metrics([record["inner"] for record in records])

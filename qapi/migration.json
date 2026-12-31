@@ -1940,6 +1940,75 @@
 { 'enum': 'DirtyLogSessionBackend', 'data': [ 'wp', 'shdlt' ] }
 
 ##
+# @DirtyLogCollection:
+#
+# @bitmap: Collect KVM bitmaps at checkpoints.
+#
+# @ring: Observe QEMU's native KVM ring consumer.
+#
+# Since: 11.2
+##
+{ 'enum': 'DirtyLogCollection', 'data': [ 'bitmap', 'ring' ] }
+
+##
+# @DirtyRingVcpu:
+#
+# @cpu-index: QEMU CPU index.
+#
+# @entries: Entries reaped on this vCPU since the baseline.
+#
+# @full-exits: KVM_EXIT_DIRTY_RING_FULL returns on this vCPU.
+#
+# Since: 11.2
+##
+{ 'struct': 'DirtyRingVcpu',
+  'data': { 'cpu-index': 'int', 'entries': 'uint64', 'full-exits': 'uint64' } }
+
+##
+# @DirtyRingStats:
+#
+# Cumulative counters from the end of the session baseline.  Each
+# nonempty reap has exactly one trigger and one ring reset.
+#
+# @entries: Total raw entries collected across vCPUs.
+#
+# @reset-entries: Sum of KVM_RESET_DIRTY_RINGS return values.
+#
+# @full-exits: All ring-full exits, including already drained rings.
+#
+# @full-batches: Nonempty exit-triggered reaps.
+#
+# @full-entries: Entries from exit-triggered reaps.
+#
+# @background-batches: Nonempty background reaps.
+#
+# @background-entries: Entries collected by the reaper thread.
+#
+# @sync-batches: Nonempty explicit drains.
+#
+# @sync-entries: Entries from explicit drains.
+#
+# @syncs: Explicit drains, including empty ones.
+#
+# @collect-ns: Time scanning rings and marking pages, including empty
+#     polls, excluding the reset ioctl and waiting for locks.
+#
+# @reset-ns: Time in the reset ioctl.
+#
+# @vcpus: Per-vCPU cumulative totals.
+#
+# Since: 11.2
+##
+{ 'struct': 'DirtyRingStats',
+  'data': { 'entries': 'uint64', 'reset-entries': 'uint64',
+            'full-exits': 'uint64', 'full-batches': 'uint64',
+            'full-entries': 'uint64', 'background-batches': 'uint64',
+            'background-entries': 'uint64', 'sync-batches': 'uint64',
+            'sync-entries': 'uint64', 'syncs': 'uint64',
+            'collect-ns': 'uint64', 'reset-ns': 'uint64',
+            'vcpus': ['DirtyRingVcpu'] } }
+
+##
 # @DirtyLogRefreshPolicy:
 #
 # @single-epoch: Keep the original START/STOP-only behavior.
@@ -1962,6 +2031,49 @@
 ##
 { 'enum': 'DirtyLogEpochTrigger',
   'data': [ 'periodic-time', 'dirty-count', 'stop' ] }
+
+##
+# @DirtyRingWindow:
+#
+# A reporting window groups records by completion of the reap and
+# reset, independent of when the guest wrote each page.
+#
+# @epoch: One-based window number.
+#
+# @trigger: Periodic timer or final stop.
+#
+# @requested-ns: Monotonic timer deadline or STOP request time.
+#
+# @started-ns: End of previous window or time of arming.
+#
+# @ended-ns: Actual snapshot boundary on the same clock.
+#
+# @unique-pages: Distinct address space, slot, page-offset tuples in
+#     this window across all vCPUs.
+#
+# @skipped-deadlines: Cumulative lost deadlines.
+#
+# @totals: Cumulative counters at the end of the window.
+#
+# Since: 11.2
+##
+{ 'struct': 'DirtyRingWindow',
+  'data': { 'epoch': 'uint64', 'trigger': 'DirtyLogEpochTrigger',
+            'requested-ns': 'uint64', 'started-ns': 'uint64',
+            'ended-ns': 'uint64', 'unique-pages': 'uint64',
+            'skipped-deadlines': 'uint64', 'totals': 'DirtyRingStats' } }
+
+##
+# @X_DIRTY_RING_WINDOW:
+#
+# @id: Session ID.
+#
+# @summary: Completed reporting window.  Only STOP forces a drain.
+#
+# Since: 11.2
+##
+{ 'event': 'X_DIRTY_RING_WINDOW',
+  'data': { 'id': 'uint64', 'summary': 'DirtyRingWindow' } }
 
 ##
 # @DirtyLogEpochInfo:
@@ -2039,7 +2151,7 @@
 ##
 # @DirtyLogSessionInfo:
 #
-# Bounded snapshot of a single experimental bitmap session.
+# Bounded snapshot of a single experimental dirty-log session.
 #
 # @id: Session ID.
 #
@@ -2047,17 +2159,27 @@
 #
 # @expected-backend: Expected guest backend, not KVM attestation.
 #
-# @gpa-start: First tracked GPA.
+# @collection: Active KVM collection interface.
 #
-# @page-count: Number of 4 KiB pages.
+# @ring-size: Actual ring size in entries per vCPU, for ring sessions.
+#
+# @ring-acq-rel: Whether KVM_CAP_DIRTY_LOG_RING_ACQ_REL was enabled.
+#
+# @ring-stats: Cumulative ring totals as of this query or STOP.
+#
+# @last-ring-window: Last completed ring window or STOP tail.
+#
+# @gpa-start: First diagnostic GPA.  Ring counters cover all RAM.
+#
+# @page-count: Number of 4 KiB pages in the diagnostic range.
 #
 # @armed-ns: Arm timestamp; zero if arming failed.
 #
 # @stopped-ns: Host realtime timestamp after final drain, if closed.
 #
-# @dirty-count: Number of dirty pages, if closed.
+# @dirty-count: Diagnostic dirty pages for closed bitmap sessions.
 #
-# @dirty-bitmap: Little-endian page bits as hex bytes, if closed.
+# @dirty-bitmap: Little-endian page bits for closed bitmap sessions.
 #   For a refreshing session this describes only the final partial
 #   epoch's diagnostic range, not a session-wide union.
 #
@@ -2075,7 +2197,7 @@
 #
 # @initially-set-enabled: Actual negotiated initially-set state.
 #
-# @epoch-count: Completed full-RAM checkpoints, including STOP.
+# @epoch-count: Completed checkpoints or ring windows, including STOP.
 #
 # @missed-deadlines: Periodic deadlines skipped rather than caught up.
 #
@@ -2088,6 +2210,9 @@
 { 'struct': 'DirtyLogSessionInfo',
   'data': { 'id': 'uint64', 'state': 'DirtyLogSessionState',
             'expected-backend': 'DirtyLogSessionBackend',
+            'collection': 'DirtyLogCollection', '*ring-size': 'uint32',
+            '*ring-acq-rel': 'bool', '*ring-stats': 'DirtyRingStats',
+            '*last-ring-window': 'DirtyRingWindow',
             'gpa-start': 'uint64', 'page-count': 'uint64',
             'armed-ns': 'uint64', '*stopped-ns': 'uint64',
             '*dirty-count': 'uint64', '*dirty-bitmap': 'str',
@@ -2106,7 +2231,7 @@
 ##
 # @x-dirty-log-start:
 #
-# Start experimental KVM bitmap collection for a fixed vCPU
+# Start experimental KVM dirty logging for a fixed vCPU
 # topology.
 # The guest must remain READY until the controller issues GO.
 # The VM may be running or paused; its runstate is preserved.
@@ -2116,9 +2241,13 @@
 #
 # @expected-backend: Expected guest mechanism.
 #
-# @gpa-start: First tracked GPA.
+# @collection: Required KVM interface, defaults to bitmap.  Ring mode
+#     reports completed reaps without periodically stopping the guest.
+#     It accepts single-epoch and periodic-time only.
 #
-# @page-count: Number of 4 KiB pages.
+# @gpa-start: First diagnostic GPA.  Ring counters cover all RAM.
+#
+# @page-count: Number of 4 KiB pages in the diagnostic range.
 #
 # @refresh-policy: Optional refresh policy; defaults to single-epoch.
 #
@@ -2133,6 +2262,7 @@
 ##
 { 'command': 'x-dirty-log-start',
   'data': { 'expected-backend': 'DirtyLogSessionBackend',
+            '*collection': 'DirtyLogCollection',
             'gpa-start': 'uint64', 'page-count': 'uint64',
             '*refresh-policy': 'DirtyLogRefreshPolicy',
             '*refresh-interval-ms': 'uint64',
@@ -2153,7 +2283,8 @@
 ##
 # @x-dirty-log-stop:
 #
-# Finalize the selected session.  Repeating the same ID returns saved
+# Finalize the selected session, draining pending ring entries for
+# ring sessions.  Repeating the same ID returns saved
 # data.  The VM may be running or paused; its runstate is preserved.
 #
 # @id: Session ID returned by start.
@@ -2166,7 +2297,7 @@
 ##
 # @x-dirty-log-abort:
 #
-# Drain and release a session without publishing a successful bitmap.
+# Drain and release a session without publishing a successful result.
 # The VM may be running or paused, as for @x-dirty-log-stop.
 #
 # @id: Session ID returned by start.

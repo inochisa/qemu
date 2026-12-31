@@ -1,4 +1,4 @@
-/* Experimental KVM bitmap collection for controlled guests. */
+/* Experimental KVM dirty-log collection for controlled guests. */
 #include "qemu/osdep.h"
 #include "qemu/main-loop.h"
 #include "qemu/aio.h"
@@ -6,8 +6,10 @@
 #include "qemu/timer.h"
 #include "hw/core/cpu.h"
 #include "qapi/error.h"
+#include "qapi/clone-visitor.h"
 #include "qapi/qapi-commands-migration.h"
 #include "qapi/qapi-events-migration.h"
+#include "qapi/qapi-visit-migration.h"
 #include "system/cpus.h"
 #include "system/dirtylimit.h"
 #include "system/kvm.h"
@@ -28,6 +30,10 @@ typedef struct DirtySession {
     uint64_t id;
     DirtyLogSessionState state;
     DirtyLogSessionBackend expected_backend;
+    DirtyLogCollection collection;
+    bool ring_acq_rel;
+    DirtyRingStats *ring_stats;
+    DirtyRingWindow *last_ring;
     uint64_t gpa_start;
     uint64_t page_count;
     uint64_t armed_ns;
@@ -84,6 +90,18 @@ static DirtyLogSessionInfo *session_info(void)
     info->id = session.id;
     info->state = session.state;
     info->expected_backend = session.expected_backend;
+    info->collection = session.collection;
+    if (session.ring_stats) {
+        info->has_ring_size = true;
+        info->ring_size = kvm_dirty_ring_size();
+        info->has_ring_acq_rel = true;
+        info->ring_acq_rel = session.ring_acq_rel;
+        info->ring_stats = QAPI_CLONE(DirtyRingStats, session.ring_stats);
+        if (session.last_ring) {
+            info->last_ring_window = QAPI_CLONE(DirtyRingWindow,
+                                                session.last_ring);
+        }
+    }
     info->gpa_start = session.gpa_start;
     info->page_count = session.page_count;
     info->armed_ns = session.armed_ns;
@@ -107,16 +125,18 @@ static DirtyLogSessionInfo *session_info(void)
         info->has_observation_interval_ms = true;
         info->observation_interval_ms = session.observation_interval_ms;
     }
-    if (session.epoch_count) {
+    if (session.epoch_count && !session.ring_stats) {
         info->last_epoch = g_memdup2(&session.last_epoch,
                                     sizeof(session.last_epoch));
     }
     if (session.state == DIRTY_LOG_SESSION_STATE_CLOSED) {
         info->has_stopped_ns = true;
         info->stopped_ns = session.stopped_ns;
-        info->has_dirty_count = true;
-        info->dirty_count = session.dirty_count;
-        info->dirty_bitmap = g_strdup(session.dirty_bitmap);
+        if (!session.ring_stats) {
+            info->has_dirty_count = true;
+            info->dirty_count = session.dirty_count;
+            info->dirty_bitmap = g_strdup(session.dirty_bitmap);
+        }
     } else if (session.state == DIRTY_LOG_SESSION_STATE_FAILED ||
                session.state == DIRTY_LOG_SESSION_STATE_ABORTED) {
         info->error = g_strdup(session.failure_reason);
@@ -139,6 +159,9 @@ static void session_fail(const char *reason)
     assert((session.state == DIRTY_LOG_SESSION_STATE_ARMING ||
             session.state == DIRTY_LOG_SESSION_STATE_ARMED) && session.mr);
     session_cancel_refresh();
+    if (session.ring_stats) {
+        kvm_dirty_ring_close_window(true);
+    }
     if (session.owns_log) {
         memory_global_dirty_log_stop_session();
         session.owns_log = false;
@@ -421,6 +444,28 @@ static void session_schedule_next(uint64_t now)
     timer_mod_ns(session.refresh_timer, session.next_deadline_ns);
 }
 
+/*
+ * BQL serializes a complete reap/reset with rotating the observation
+ * bitmap. A periodic report never kicks vCPUs or consumes the ring.
+ */
+static void session_ring_window(uint64_t requested_ns, bool final)
+{
+    DirtyRingWindow *w = g_new0(DirtyRingWindow, 1);
+
+    w->epoch = ++session.epoch_count;
+    w->trigger = final ? DIRTY_LOG_EPOCH_TRIGGER_STOP :
+                         DIRTY_LOG_EPOCH_TRIGGER_PERIODIC_TIME;
+    w->requested_ns = requested_ns;
+    w->started_ns = session.last_ring ? session.last_ring->ended_ns :
+                                        session.armed_ns;
+    w->ended_ns = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    w->unique_pages = kvm_dirty_ring_close_window(final);
+    w->totals = QAPI_CLONE(DirtyRingStats, session.ring_stats);
+    w->skipped_deadlines = session.missed_deadlines;
+    qapi_free_DirtyRingWindow(session.last_ring);
+    session.last_ring = w;
+}
+
 static void session_refresh_bh(void *opaque)
 {
     uint64_t request_ns, pause_start;
@@ -445,6 +490,19 @@ static void session_refresh_bh(void *opaque)
         return;
     }
 
+    if (session.ring_stats) {
+        if (session_vcpu_count() != session.vcpu_count ||
+            global_dirty_tracking != GLOBAL_DIRTY_SESSION ||
+            kvm_dirty_log_error() || session.ring_stats->syncs) {
+            session_fail("ring topology, ownership or drain changed");
+            return;
+        }
+        session.next_deadline_ns += session.refresh_interval_ms * 1000000;
+        session_schedule_next(qemu_clock_get_ns(QEMU_CLOCK_REALTIME));
+        session_ring_window(request_ns, false);
+        qapi_event_send_x_dirty_ring_window(session.id, session.last_ring);
+        return;
+    }
     session.operation_in_progress = true;
     pause_start = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     pause_all_vcpus();
@@ -516,6 +574,8 @@ static void session_refresh_timer(void *opaque)
 }
 
 DirtyLogSessionInfo *qmp_x_dirty_log_start(DirtyLogSessionBackend expected_backend,
+                                           bool has_collection,
+                                           DirtyLogCollection collection,
                                            uint64_t gpa_start,
                                            uint64_t page_count,
                                            bool has_refresh_policy,
@@ -544,9 +604,14 @@ DirtyLogSessionInfo *qmp_x_dirty_log_start(DirtyLogSessionBackend expected_backe
         error_setg(errp, "dirty-log session is active or not fully released");
         return NULL;
     }
-    if (!kvm_enabled() || kvm_dirty_ring_enabled() ||
-        !session_runstate_supported()) {
-        error_setg(errp, "session requires a running or paused KVM bitmap VM");
+    if (!has_collection) {
+        collection = DIRTY_LOG_COLLECTION_BITMAP;
+    }
+    if (!kvm_enabled() || !session_runstate_supported() ||
+        (collection == DIRTY_LOG_COLLECTION_RING) != kvm_dirty_ring_enabled()) {
+        error_setg(errp, "session requires a running or paused KVM VM "
+                   "with the requested %s interface",
+                   DirtyLogCollection_str(collection));
         return NULL;
     }
     nvcpu = session_vcpu_count();
@@ -579,6 +644,10 @@ DirtyLogSessionInfo *qmp_x_dirty_log_start(DirtyLogSessionBackend expected_backe
             return NULL;
         }
     } else if (refresh_policy == DIRTY_LOG_REFRESH_POLICY_DIRTY_COUNT) {
+        if (collection == DIRTY_LOG_COLLECTION_RING) {
+            error_setg(errp, "dirty-count requires the bitmap interface");
+            return NULL;
+        }
         if (!has_dirty_page_limit || !dirty_page_limit ||
             !has_observation_interval_ms || !observation_interval_ms ||
             observation_interval_ms >= max_interval_ms ||
@@ -611,6 +680,9 @@ DirtyLogSessionInfo *qmp_x_dirty_log_start(DirtyLogSessionBackend expected_backe
     session.dirty_bitmap = NULL;
     g_free(session.failure_reason);
     session.failure_reason = NULL;
+    g_clear_pointer(&session.ring_stats, qapi_free_DirtyRingStats);
+    g_clear_pointer(&session.last_ring, qapi_free_DirtyRingWindow);
+    session.collection = collection;
     session.id++;
     session.state = DIRTY_LOG_SESSION_STATE_ARMING;
     session.expected_backend = expected_backend;
@@ -698,6 +770,10 @@ DirtyLogSessionInfo *qmp_x_dirty_log_start(DirtyLogSessionBackend expected_backe
         return NULL;
     }
 
+    if (collection == DIRTY_LOG_COLLECTION_RING) {
+        session.ring_stats = g_new0(DirtyRingStats, 1);
+        session.ring_acq_rel = kvm_dirty_ring_capture_begin(session.ring_stats);
+    }
     session.state = DIRTY_LOG_SESSION_STATE_ARMED;
     session.armed_ns = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     if (session.refresh_policy != DIRTY_LOG_REFRESH_POLICY_SINGLE_EPOCH) {
@@ -804,6 +880,24 @@ DirtyLogSessionInfo *qmp_x_dirty_log_stop(uint64_t id, Error **errp)
         error_setg(errp, "KVM dirty-log sync failed while session was ARMED");
         return NULL;
     }
+    if (session.ring_stats) {
+        bool unexpected_sync = session.ring_stats->syncs != 0;
+
+        memory_global_dirty_log_sync(false);
+        memory_global_after_dirty_log_sync();
+        if (unexpected_sync || session.ring_stats->syncs != 1 ||
+            session.interrupted_reason || kvm_dirty_log_error() ||
+            session.ring_stats->entries != session.ring_stats->reset_entries) {
+            session_fail("final ring drain failed");
+            if (was_running) {
+                resume_all_vcpus();
+            }
+            error_setg(errp, "unexpected ring sync or final drain failed");
+            return NULL;
+        }
+        session_ring_window(pause_start, true);
+        goto close_session;
+    }
     if (session.refresh_policy != DIRTY_LOG_REFRESH_POLICY_SINGLE_EPOCH) {
         if (!session_checkpoint(DIRTY_LOG_EPOCH_TRIGGER_STOP,
                                 pause_start, false, true)) {
@@ -883,7 +977,12 @@ close_session:
     if (was_running) {
         resume_all_vcpus();
     }
-    if (session.refresh_policy != DIRTY_LOG_REFRESH_POLICY_SINGLE_EPOCH) {
+    if (session.ring_stats) {
+        if (!session.abort_requested) {
+            qapi_event_send_x_dirty_ring_window(session.id, session.last_ring);
+        }
+    } else if (session.refresh_policy !=
+               DIRTY_LOG_REFRESH_POLICY_SINGLE_EPOCH) {
         session.last_epoch.pause_ns = was_running ?
             qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - pause_start : 0;
         if (!session.abort_requested) {

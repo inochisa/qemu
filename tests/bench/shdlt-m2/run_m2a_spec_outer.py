@@ -15,7 +15,8 @@ from run_q6d_outer import NFS_HOME, atomic_json, outer_command, remote, sha256
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/mnt/files/inochi/cache/fpga/spinal/VexiiRiscv/shdlt")
 SOURCES = (HERE / "run_m2a_spec_l2.py", HERE / "run_m2a_spec_guest.sh",
-           HERE / "run_q6d_l2.py", HERE / "q6d_contract.py")
+           HERE / "run_q6d_l2.py", HERE / "q6d_contract.py",
+           HERE / "ring_session.py")
 BASE_SHA256 = "82fda26b735e18f19b726ebee87bd293f5133e5fae9c5f7e73a997ff87cf2ead"
 
 
@@ -110,7 +111,7 @@ def main():
                     time.sleep(5)
             destination = f"inochi@q6d-vm:/home/inochi/m2a/{args.run_id}/"
             for source in (HERE / "run_m2a_spec_l2.py", HERE / "run_q6d_l2.py",
-                           HERE / "q6d_contract.py"):
+                           HERE / "q6d_contract.py", HERE / "ring_session.py"):
                 remote([*scp, str(source), destination], f"copy-{source.name}",
                        args.output, password)
             inner = (f"cd /home/inochi/m2a/{args.run_id} && python3 run_m2a_spec_l2.py "

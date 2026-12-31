@@ -45,6 +45,7 @@
 #include "hw/core/irq.h"
 #include "qapi/visitor.h"
 #include "qapi/qapi-types-common.h"
+#include "qapi/qapi-types-migration.h"
 #include "qapi/qapi-visit-common.h"
 #include "system/reset.h"
 #include "qemu/guest-random.h"
@@ -963,6 +964,71 @@ static bool kvm_slot_get_dirty_log(KVMState *s, KVMSlot *slot)
     return ret == 0;
 }
 
+/*
+ * One GLOBAL_DIRTY_SESSION owns these counters under BQL. The slot
+ * bitsets are independent of the dirty cache consumed by migration.
+ */
+static DirtyRingStats *ring_capture;
+static uint64_t ring_unique;
+
+bool kvm_dirty_ring_capture_begin(DirtyRingStats *stats)
+{
+    CPUState *cpu;
+
+    assert(bql_locked() && !ring_capture && kvm_dirty_ring_enabled());
+    CPU_FOREACH(cpu) {
+        DirtyRingVcpu *v = g_new0(DirtyRingVcpu, 1);
+        v->cpu_index = cpu->cpu_index;
+        QAPI_LIST_PREPEND(stats->vcpus, v);
+    }
+    ring_capture = stats;
+    return kvm_state->kvm_dirty_ring_acq_rel;
+}
+
+uint64_t kvm_dirty_ring_close_window(bool release)
+{
+    uint64_t count = ring_unique;
+
+    assert(bql_locked() && ring_capture);
+    kvm_slots_lock();
+    for (int i = 0; i < kvm_state->nr_as; i++) {
+        KVMMemoryListener *ml = kvm_state->as[i].ml;
+
+        if (!ml) {
+            continue;
+        }
+        for (unsigned int j = 0; j < ml->nr_slots_allocated; j++) {
+            KVMSlot *slot = &ml->slots[j];
+
+            if (slot->ring_seen) {
+                if (release) {
+                    g_clear_pointer(&slot->ring_seen, g_free);
+                } else {
+                    memset(slot->ring_seen, 0, slot->dirty_bmap_size);
+                }
+            }
+        }
+    }
+    ring_unique = 0;
+    if (release) {
+        ring_capture = NULL;
+    }
+    kvm_slots_unlock();
+    return count;
+}
+
+static void ring_vcpu_account(CPUState *cpu, uint32_t entries, bool full)
+{
+    for (DirtyRingVcpuList *p = ring_capture->vcpus; p; p = p->next) {
+        if (p->value->cpu_index == cpu->cpu_index) {
+            p->value->entries += entries;
+            p->value->full_exits += full;
+            return;
+        }
+    }
+    qatomic_set(&dirty_log_ioctl_error, -ESTALE);
+}
+
 /* Should be with all slots_lock held for the address spaces. */
 static void kvm_dirty_ring_mark_page(KVMState *s, uint32_t as_id,
                                      uint32_t slot_id, uint64_t offset)
@@ -970,19 +1036,34 @@ static void kvm_dirty_ring_mark_page(KVMState *s, uint32_t as_id,
     KVMMemoryListener *kml;
     KVMSlot *mem;
 
-    if (as_id >= s->nr_as) {
-        return;
+    if (as_id >= s->nr_as || !s->as[as_id].ml ||
+        slot_id >= s->as[as_id].ml->nr_slots_allocated) {
+        goto invalid;
     }
 
     kml = s->as[as_id].ml;
     mem = &kml->slots[slot_id];
 
-    if (!mem->memory_size || offset >=
+    if (!mem->memory_size || !mem->dirty_bmap || offset >=
         (mem->memory_size / qemu_real_host_page_size())) {
-        return;
+        goto invalid;
     }
 
     set_bit(offset, mem->dirty_bmap);
+    if (ring_capture) {
+        if (!mem->ring_seen) {
+            mem->ring_seen = g_malloc0(mem->dirty_bmap_size);
+        }
+        if (!test_and_set_bit(offset, mem->ring_seen)) {
+            ring_unique++;
+        }
+    }
+    return;
+
+invalid:
+    if (ring_capture) {
+        qatomic_set(&dirty_log_ioctl_error, -ESTALE);
+    }
 }
 
 static bool dirty_gfn_is_dirtied(struct kvm_dirty_gfn *gfn)
@@ -1051,16 +1132,26 @@ static uint32_t kvm_dirty_ring_reap_one(KVMState *s, CPUState *cpu)
     }
     cpu->kvm_fetch_index = fetch;
     cpu->dirty_pages += count;
+    if (ring_capture && count) {
+        ring_vcpu_account(cpu, count, false);
+    }
 
     return count;
 }
 
+typedef enum RingReapReason {
+    RING_REAP_FULL,
+    RING_REAP_BACKGROUND,
+    RING_REAP_SYNC,
+} RingReapReason;
+
 /* Must be with slots_lock held */
-static uint64_t kvm_dirty_ring_reap_locked(KVMState *s, CPUState* cpu)
+static uint64_t kvm_dirty_ring_reap_locked(KVMState *s, CPUState *cpu,
+                                           RingReapReason reason)
 {
-    int ret;
+    int ret = 0;
     uint64_t total = 0;
-    int64_t stamp;
+    int64_t stamp, collected, end;
 
     stamp = get_clock();
 
@@ -1072,15 +1163,36 @@ static uint64_t kvm_dirty_ring_reap_locked(KVMState *s, CPUState* cpu)
         }
     }
 
+    collected = ring_capture ? get_clock() : 0;
     if (total) {
         ret = kvm_vm_ioctl(s, KVM_RESET_DIRTY_RINGS);
         assert(ret == total);
     }
-
-    stamp = get_clock() - stamp;
+    end = get_clock();
+    if (ring_capture) {
+        ring_capture->collect_ns += collected - stamp;
+        ring_capture->reset_ns += total ? end - collected : 0;
+        ring_capture->entries += total;
+        ring_capture->reset_entries += ret;
+        switch (reason) {
+        case RING_REAP_FULL:
+            ring_capture->full_batches += !!total;
+            ring_capture->full_entries += total;
+            break;
+        case RING_REAP_BACKGROUND:
+            ring_capture->background_batches += !!total;
+            ring_capture->background_entries += total;
+            break;
+        case RING_REAP_SYNC:
+            ring_capture->syncs++;
+            ring_capture->sync_batches += !!total;
+            ring_capture->sync_entries += total;
+            break;
+        }
+    }
 
     if (total) {
-        trace_kvm_dirty_ring_reap(total, stamp / 1000);
+        trace_kvm_dirty_ring_reap(total, (end - stamp) / 1000);
     }
 
     return total;
@@ -1090,7 +1202,8 @@ static uint64_t kvm_dirty_ring_reap_locked(KVMState *s, CPUState* cpu)
  * Currently for simplicity, we must hold BQL before calling this.  We can
  * consider to drop the BQL if we're clear with all the race conditions.
  */
-static uint64_t kvm_dirty_ring_reap(KVMState *s, CPUState *cpu)
+static uint64_t kvm_dirty_ring_reap(KVMState *s, CPUState *cpu,
+                                    RingReapReason reason)
 {
     uint64_t total;
 
@@ -1110,7 +1223,7 @@ static uint64_t kvm_dirty_ring_reap(KVMState *s, CPUState *cpu)
      *     reset below.
      */
     kvm_slots_lock();
-    total = kvm_dirty_ring_reap_locked(s, cpu);
+    total = kvm_dirty_ring_reap_locked(s, cpu, reason);
     kvm_slots_unlock();
 
     return total;
@@ -1157,7 +1270,7 @@ static void kvm_dirty_ring_flush(void)
      * vcpus out in a synchronous way.
      */
     kvm_cpu_synchronize_kick_all();
-    kvm_dirty_ring_reap(kvm_state, NULL);
+    kvm_dirty_ring_reap(kvm_state, NULL, RING_REAP_SYNC);
     trace_kvm_dirty_ring_flush(1);
 }
 
@@ -1703,7 +1816,10 @@ static void kvm_set_phys_mem(KVMMemoryListener *kml,
                  * Not easy.  Let's cross the fingers until it's fixed.
                  */
                 if (kvm_state->kvm_dirty_ring_size) {
-                    kvm_dirty_ring_reap_locked(kvm_state, NULL);
+                    kvm_dirty_ring_reap_locked(kvm_state, NULL, RING_REAP_SYNC);
+                    if (ring_capture) {
+                        qatomic_set(&dirty_log_ioctl_error, -ESTALE);
+                    }
                     if (kvm_state->kvm_dirty_ring_with_bitmap) {
                         kvm_slot_sync_dirty_pages(mem);
                         kvm_slot_get_dirty_log(kvm_state, mem);
@@ -1715,6 +1831,7 @@ static void kvm_set_phys_mem(KVMMemoryListener *kml,
             }
 
             /* unregister the slot */
+            g_clear_pointer(&mem->ring_seen, g_free);
             g_free(mem->dirty_bmap);
             mem->dirty_bmap = NULL;
             mem->memory_size = 0;
@@ -1797,7 +1914,7 @@ static void *kvm_dirty_ring_reaper_thread(void *data)
         r->reaper_state = KVM_DIRTY_RING_REAPER_REAPING;
 
         bql_lock();
-        kvm_dirty_ring_reap(s, NULL);
+        kvm_dirty_ring_reap(s, NULL, RING_REAP_BACKGROUND);
         bql_unlock();
 
         r->reaper_iteration++;
@@ -1874,6 +1991,7 @@ static int kvm_dirty_ring_init(KVMState *s)
 
     s->kvm_dirty_ring_size = ring_size;
     s->kvm_dirty_ring_bytes = ring_bytes;
+    s->kvm_dirty_ring_acq_rel = capability == KVM_CAP_DIRTY_LOG_RING_ACQ_REL;
 
     return 0;
 }
@@ -3584,6 +3702,10 @@ int kvm_cpu_exec(CPUState *cpu)
              */
             trace_kvm_dirty_ring_full(cpu->cpu_index);
             bql_lock();
+            if (ring_capture) {
+                ring_capture->full_exits++;
+                ring_vcpu_account(cpu, 0, true);
+            }
             /*
              * We throttle vCPU by making it sleep once it exit from kernel
              * due to dirty ring full. In the dirtylimit scenario, reaping
@@ -3591,9 +3713,9 @@ int kvm_cpu_exec(CPUState *cpu)
              * the miss of sleep, so just reap the ring-fulled vCPU.
              */
             if (dirtylimit_in_service()) {
-                kvm_dirty_ring_reap(kvm_state, cpu);
+                kvm_dirty_ring_reap(kvm_state, cpu, RING_REAP_FULL);
             } else {
-                kvm_dirty_ring_reap(kvm_state, NULL);
+                kvm_dirty_ring_reap(kvm_state, NULL, RING_REAP_FULL);
             }
             bql_unlock();
             dirtylimit_vcpu_execute(cpu);

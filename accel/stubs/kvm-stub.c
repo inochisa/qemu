@@ -129,6 +129,16 @@ bool kvm_dirty_ring_enabled(void)
     return false;
 }
 
+bool kvm_dirty_ring_capture_begin(DirtyRingStats *stats)
+{
+    g_assert_not_reached();
+}
+
+uint64_t kvm_dirty_ring_close_window(bool release)
+{
+    g_assert_not_reached();
+}
+
 bool kvm_manual_dirty_log_protect_enabled(void)
 {
     return false;

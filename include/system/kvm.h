@@ -536,6 +536,9 @@ int kvm_get_one_reg(CPUState *cs, uint64_t id, void *target);
 void kvm_resample_fd_notify(int gsi);
 
 bool kvm_dirty_ring_enabled(void);
+typedef struct DirtyRingStats DirtyRingStats;
+bool kvm_dirty_ring_capture_begin(DirtyRingStats *stats);
+uint64_t kvm_dirty_ring_close_window(bool release);
 bool kvm_manual_dirty_log_protect_enabled(void);
 bool kvm_dirty_log_initially_set_enabled(void);
 
